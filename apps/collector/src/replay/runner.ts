@@ -8,6 +8,11 @@ import type { RunMode } from "@aerograph/contracts";
 import { writeForkCassette } from "./cassette.js";
 import { loadPolicy, computeLiveHosts } from "./policy.js";
 import { resolveCommandScriptPaths } from "./commandResolver.js";
+import {
+  ensureReplayCoreBinary,
+  findInPath,
+  resolveLocalBinarySync
+} from "./binaryResolver.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,6 +38,7 @@ export interface SpawnRunOptions {
 export class Runner {
   private pendingInbound = new Map<string, any[]>();
   private pendingLocalRetrievals = new Map<string, any[]>();
+  private activeChildren = new Map<string, ChildProcess>();
 
   constructor(private store: SqliteTraceStore) {}
 
@@ -120,43 +126,49 @@ export class Runner {
   }
 
   /**
-   * Resolves the path to the aerograph-replay-core binary.
+   * Resolves the path to the aerograph-replay-core binary synchronously.
    */
   resolveBinary(): string {
-    if (process.env.AERO_REPLAY_CORE_BIN && fs.existsSync(process.env.AERO_REPLAY_CORE_BIN)) {
-      return process.env.AERO_REPLAY_CORE_BIN;
-    }
-
+    const local = resolveLocalBinarySync();
+    if (local) return local;
+    const inPath = findInPath();
+    if (inPath) return inPath;
     const ext = process.platform === "win32" ? ".exe" : "";
-    const repoBinary = path.resolve(
-      process.cwd(),
-      "packages",
-      "replay-core",
-      "bin",
-      `aerograph-replay-core${ext}`
-    );
-
-    if (fs.existsSync(repoBinary)) {
-      return repoBinary;
-    }
-
-    // Fallback if running from within apps/collector
-    const relativeBinary = path.resolve(
-      __dirname,
-      "..",
-      "..",
-      "..",
-      "..",
-      "packages",
-      "replay-core",
-      "bin",
-      `aerograph-replay-core${ext}`
-    );
-    if (fs.existsSync(relativeBinary)) {
-      return relativeBinary;
-    }
-
     return `aerograph-replay-core${ext}`;
+  }
+
+  /**
+   * Ensures aerograph-replay-core is available, downloading and SHA-256 verifying
+   * from GitHub Releases on demand if not already present locally or in cache.
+   */
+  async ensureBinary(): Promise<string> {
+    return ensureReplayCoreBinary({
+      onProgress: (msg) => console.log(`[replay-core] ${msg}`)
+    });
+  }
+
+  /**
+   * Terminates any active replay-core child processes on server shutdown.
+   */
+  shutdownAll(): void {
+    for (const [runId, child] of this.activeChildren.entries()) {
+      try {
+        if (child.pid) {
+          if (process.platform === "win32") {
+            child_process.spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+              stdio: "ignore",
+              shell: false
+            });
+          } else {
+            child.kill("SIGTERM");
+          }
+        }
+      } catch {
+        // best-effort cleanup
+      } finally {
+        this.activeChildren.delete(runId);
+      }
+    }
   }
 
   /**
@@ -441,6 +453,7 @@ export class Runner {
           stdio: [stdinMode, "pipe", "pipe"],
           shell: false // CRITICAL: Security rule — no shell interpolation
         });
+        this.activeChildren.set(runId, child);
         if (stdinMode === "pipe") {
           child.stdin?.end();
         }
@@ -471,6 +484,7 @@ export class Runner {
       }
 
       child.on("error", (err: Error) => {
+        this.activeChildren.delete(runId);
         this.store.updateRunStatus(runId, "crashed", {
           completedAt: new Date().toISOString(),
           errorMessage: `Process error: ${err.message}`
@@ -479,6 +493,7 @@ export class Runner {
       });
 
       child.on("close", (exitCode: number | null) => {
+        this.activeChildren.delete(runId);
         const completedAt = new Date().toISOString();
 
         if (normalizationFile) {

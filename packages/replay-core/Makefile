@@ -14,21 +14,33 @@ PKG      := aerograph.dev/replay-core
 build:
 	$(GO) build -o $(BIN_DIR)/$(BINARY) .
 
-# Cross-compilation targets
+# Cross-compilation targets (5-target static CGO_ENABLED=0 matrix)
 .PHONY: build-all
-build-all: build-linux-amd64 build-darwin-arm64 build-windows-amd64
+build-all: build-linux-amd64 build-linux-arm64 build-darwin-arm64 build-darwin-amd64 build-windows-amd64 checksums
 
 .PHONY: build-linux-amd64
 build-linux-amd64:
-	GOOS=linux GOARCH=amd64 $(GO) build -o $(BIN_DIR)/$(BINARY)-linux-amd64 .
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -ldflags="-s -w" -o $(BIN_DIR)/$(BINARY)-linux-amd64 .
+
+.PHONY: build-linux-arm64
+build-linux-arm64:
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -ldflags="-s -w" -o $(BIN_DIR)/$(BINARY)-linux-arm64 .
 
 .PHONY: build-darwin-arm64
 build-darwin-arm64:
-	GOOS=darwin GOARCH=arm64 $(GO) build -o $(BIN_DIR)/$(BINARY)-darwin-arm64 .
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -ldflags="-s -w" -o $(BIN_DIR)/$(BINARY)-darwin-arm64 .
+
+.PHONY: build-darwin-amd64
+build-darwin-amd64:
+	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 $(GO) build -ldflags="-s -w" -o $(BIN_DIR)/$(BINARY)-darwin-amd64 .
 
 .PHONY: build-windows-amd64
 build-windows-amd64:
-	GOOS=windows GOARCH=amd64 $(GO) build -o $(BIN_DIR)/$(BINARY)-windows-amd64.exe .
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -ldflags="-s -w" -o $(BIN_DIR)/$(BINARY)-windows-amd64.exe .
+
+.PHONY: checksums
+checksums:
+	cd $(BIN_DIR) && sha256sum $(BINARY)-linux-amd64 $(BINARY)-linux-arm64 $(BINARY)-darwin-arm64 $(BINARY)-darwin-amd64 $(BINARY)-windows-amd64.exe > checksums.txt
 
 .PHONY: test
 test:

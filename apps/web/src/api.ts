@@ -24,6 +24,22 @@ import {
 const DEFAULT_COLLECTOR = "http://localhost:4317";
 const DEFAULT_ORCHESTRATOR = "http://localhost:4318";
 
+function resolveDefaultCollectorUrl(): string {
+  if (typeof window !== "undefined" && window.location && window.location.port !== "5173") {
+    return window.location.origin;
+  }
+  return DEFAULT_COLLECTOR;
+}
+
+function resolveDefaultOrchestratorUrl(): string {
+  if (typeof window !== "undefined" && window.location && window.location.port !== "5173") {
+    const protocol = window.location.protocol || "http:";
+    const host = window.location.hostname || "127.0.0.1";
+    return `${protocol}//${host}:4318`;
+  }
+  return DEFAULT_ORCHESTRATOR;
+}
+
 export type ReplayRunResponse = {
   runId: string;
   traceId: string;
@@ -79,8 +95,8 @@ export type Api = {
 };
 
 export function createApi(
-  baseUrl = (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_COLLECTOR_URL) || DEFAULT_COLLECTOR,
-  orchestratorUrl = (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_ORCHESTRATOR_URL) || DEFAULT_ORCHESTRATOR
+  baseUrl = (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_COLLECTOR_URL) || resolveDefaultCollectorUrl(),
+  orchestratorUrl = (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_ORCHESTRATOR_URL) || resolveDefaultOrchestratorUrl()
 ): Api {
   const base = baseUrl.replace(/\/$/, "");
   const orchBase = orchestratorUrl.replace(/\/$/, "");

@@ -35,9 +35,12 @@ Feature-006-v2_Reality-Check-and-Revised-Approach.md
 Feature-006-v2_AeroGraph-agrepl-Integration-Plan.md
 AeroGraph_ag_Feasibility_Report.md
 security_report_agrepl.md
+INTERNAL_OPERATIONS.md
 
 # Runtime cassettes, certs, and binaries
 .aerograph/
+packages/studio/collector/
+packages/studio/web-dist/
 .agent-replay/
 *.exe
 

@@ -2,6 +2,17 @@
 
 All notable changes to AeroGraph will be documented in this file.
 
+## [0.5.0] - 2026-11-28
+
+### Added - Generalized Determinism, Zero-Refactor I/O & One-Shot Launcher
+- **One-Shot `npx @aerograph/studio up` (`npx aerograph-studio up` / `aerorepl up`)**: Starts Collector (`:4317`, serving prebuilt Web UI), Orchestrator (`:4318`), and opens the browser in a single command with clean `SIGINT`/`SIGTERM` shutdown and `better-sqlite3` preflight diagnostics.
+- **Zero-Setup `aerograph-replay-core` Distribution**: 5-target static `CGO_ENABLED=0` Go binaries (`darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`, `windows-amd64`) attached to GitHub Releases with `checksums.txt`, resolved on demand with mandatory SHA-256 verification and atomic caching in `~/.aerograph/bin/`.
+- **Automatic Span & Branch Propagation (WP-1)**: `ContextVar` / `AsyncLocalStorage` propagation with `X-AeroGraph-Span-Id`, `X-AeroGraph-Branch-Id`, and `X-AeroGraph-Local-Seq` injection and upstream header stripping.
+- **Structural Causal Keys & Hybrid Forking (WP-2)**: Key-sorted canonical body hashing with transient token masking (`normalization.mask_patterns`) and hybrid `--fallback` fork-and-resume.
+- **Zero-Refactor Tier-1 `input()` / `readline` Hook (WP-3)**: `sitecustomize.py` and Node `--require` preload for headless `human_input` capture, replay, and Web UI long-poll modal.
+- **Local Vector DB Cassette Capture (WP-4)**: Lazy `wrapt` interception for Chroma, FAISS, and LanceDB.
+- **Collector Reliability & Gzip Scaling (WP-5)**: Async ring-buffer batching with retry in `FlightRecorder` plus `Content-Encoding: gzip` and `16 MB` JSON limits on Collector ingestion.
+
 ## [0.3.0] - 2026-09-05
 
 ### Added - Feature 006: Deterministic Replay via aerorepl Integration

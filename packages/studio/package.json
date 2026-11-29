@@ -1,0 +1,57 @@
+{
+  "name": "@aerograph/studio",
+  "version": "0.5.0",
+  "private": false,
+  "description": "One-shot launcher for AeroGraph Collector, Orchestrator, and Web UI.",
+  "type": "module",
+  "bin": {
+    "aerograph-studio": "./dist/cli.js",
+    "aerograph": "./dist/cli.js"
+  },
+  "main": "./dist/up.js",
+  "types": "./dist/up.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/up.d.ts",
+      "import": "./dist/up.js"
+    },
+    "./cli": {
+      "import": "./dist/cli.js",
+      "default": "./dist/cli.js"
+    }
+  },
+  "files": [
+    "dist",
+    "collector",
+    "web-dist"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SGcpu/AeroGraph.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prebuild": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "tsc -p tsconfig.json && node scripts/bundle.mjs",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@aerograph/contracts": "^0.5.0",
+    "@aerograph/otel": "^0.5.0",
+    "better-sqlite3": "^12.10.0",
+    "commander": "^12.1.0",
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "js-yaml": "^4.1.0",
+    "nanoid": "^5.0.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.10",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

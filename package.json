@@ -21,7 +21,7 @@
     "examples/*"
   ],
   "scripts": {
-    "build": "npm run build -w @aerograph/contracts -w @aerograph/sdk -w @aerograph/adapter-langchain -w @aerograph/schema-exporter -w @aerograph/otel -w @aerograph/aerorepl -w apps-collector -w apps-demo -w apps-web",
+    "build": "npm run build -w @aerograph/contracts -w @aerograph/sdk -w @aerograph/adapter-langchain -w @aerograph/schema-exporter -w @aerograph/otel -w @aerograph/aerorepl -w apps-collector -w apps-demo -w apps-web -w @aerograph/studio",
     "dev": "npm run --workspaces --if-present dev",
     "test": "npm run build && npm run --workspaces --if-present test",
     "test:integration": "vitest run tests/integration",
