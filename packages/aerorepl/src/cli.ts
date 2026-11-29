@@ -7,6 +7,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import yaml from "js-yaml";
 import { AereplClient, SessionInfo } from "./client.js";
+import { runUpCommand } from "./up.js";
 import {
   loadProjectConfig,
   saveProjectConfig,
@@ -28,6 +29,21 @@ const c = {
   magenta: "\x1b[35m",
   blue: "\x1b[34m"
 };
+
+function getInstalledAeroreplVersion(): string {
+  try {
+    const __filename = fileURLToPath(import.meta.url);
+    const __dirname = path.dirname(__filename);
+    const pkgPath = path.resolve(__dirname, "..", "package.json");
+    const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+    if (typeof parsed.version === "string" && parsed.version.trim()) {
+      return parsed.version.trim().replace(/^v/, "");
+    }
+  } catch {
+    // fallback
+  }
+  return "0.5.0";
+}
 
 function formatModeBadge(mode: string): string {
   if (mode === "replay") return `${c.green}[replay · $0.00]${c.reset}`;
@@ -251,12 +267,13 @@ export async function renderLandingScreen(
   const bold = "\x1b[1m";
   const reset = "\x1b[0m";
 
+  const version = getInstalledAeroreplVersion();
   const banner = `
 ${brightCyan}   ___  ___ ___  ___   ____ ___    _   ___ _  _ 
   / _ \\/ __| _ \\/ _ \\ / ___| _ \\  /_\\ | _ \\ || |
  / /_\\ \\ _| |   / (_) | | _| |   / _ \\|  _/ __ |
 /_/   \\_\\___|_|_\\\\___/ \\____|_| /_/ \\_\\_| |_||_|${reset}
-${cyan}Flight Recorder for Autonomous AI Workflows${reset} ${dim}· v0.4.5${reset}
+${cyan}Flight Recorder for Autonomous AI Workflows${reset} ${dim}· v${version}${reset}
 `;
 
   console.log(banner);
@@ -308,49 +325,51 @@ ${cyan}Flight Recorder for Autonomous AI Workflows${reset} ${dim}· v0.4.5${rese
 
   const envInfo = detectVirtualEnv(config.projectRoot);
   const envDisplay = envInfo.virtualEnv
-    ? `${green}🟢 Detected${reset} (${envInfo.virtualEnv})`
-    : `${yellow}⚪ System PATH${reset} (no .venv/conda detected)`;
+    ? `${green}● Detected${reset} (${envInfo.virtualEnv})`
+    : `${yellow}○ System PATH${reset} (no .venv/conda detected)`;
 
   const policyPath = findReplayPolicyPath(config.projectRoot);
-  let policyDisplay = `${dim}⚪ None (create aerograph.replay.yaml)${reset}`;
+  let policyDisplay = `${dim}○ None (create aerograph.replay.yaml)${reset}`;
   if (policyPath) {
     try {
       const raw = fs.readFileSync(policyPath, "utf-8");
       const parsed = yaml.load(raw) as any;
       const count = Array.isArray(parsed?.tools) ? parsed.tools.length : 0;
       const hasNorm = Boolean(parsed?.normalization);
-      policyDisplay = `${green}🟢 Loaded${reset}   (${count} rule${count === 1 ? "" : "s"}${hasNorm ? ", normalization on" : ""})`;
+      policyDisplay = `${green}● Loaded${reset}   (${count} rule${count === 1 ? "" : "s"}${hasNorm ? ", normalization on" : ""})`;
     } catch {
-      policyDisplay = `${green}🟢 Loaded${reset}   (${policyPath})`;
+      policyDisplay = `${green}● Loaded${reset}   (${policyPath})`;
     }
   }
 
   console.log(`${bold}System Health:${reset}`);
   console.log(`${dim}  ────────────────────────────────────────────────────────────────────────${reset}`);
   console.log(
-    `  ${dim}●${reset} Collector:     ${
-      collectorOnline ? `${green}🟢 Online${reset}  (${collectorUrl})` : `${dim}⚪ Offline${reset} (${collectorUrl})`
+    `  ${dim}▸${reset} Collector:     ${
+      collectorOnline ? `${green}● Online${reset}  (${collectorUrl})` : `${dim}○ Offline${reset} (${collectorUrl})`
     }`
   );
   console.log(
-    `  ${dim}●${reset} Orchestrator:  ${
-      orchestratorOnline ? `${green}🟢 Online${reset}  (${orchestratorUrl})` : `${dim}⚪ Offline${reset} (${orchestratorUrl})`
+    `  ${dim}▸${reset} Orchestrator:  ${
+      orchestratorOnline ? `${green}● Online${reset}  (${orchestratorUrl})` : `${dim}○ Offline${reset} (${orchestratorUrl})`
     }`
   );
   console.log(
-    `  ${dim}●${reset} Replay Proxy:  ${
-      binaryFound ? `${green}🟢 Ready${reset}   (aerograph-replay-core${ext})` : `${yellow}🟡 Build needed${reset} (go build in packages/replay-core)`
+    `  ${dim}▸${reset} Replay Proxy:  ${
+      binaryFound
+        ? `${green}● Ready${reset}   (aerograph-replay-core${ext})`
+        : `${yellow}◆ Auto-fetch${reset} (downloads & SHA-256 verifies on first run)`
     }`
   );
-  console.log(`  ${dim}●${reset} Python Env:    ${envDisplay}`);
-  console.log(`  ${dim}●${reset} Tool Policy:   ${policyDisplay}`);
-  console.log(`  ${dim}●${reset} Project Agent: ${cyan}${projectCmd}${reset}`);
+  console.log(`  ${dim}▸${reset} Python Env:    ${envDisplay}`);
+  console.log(`  ${dim}▸${reset} Tool Policy:   ${policyDisplay}`);
+  console.log(`  ${dim}▸${reset} Project Agent: ${cyan}${projectCmd}${reset}`);
 
   if (recentRuns.length > 0) {
     console.log(`\n${bold}Recent Executions:${reset}`);
     console.log(`${dim}  ────────────────────────────────────────────────────────────────────────${reset}`);
     for (const r of recentRuns) {
-      const statusIcon = r.status === "completed" ? `${green}✓${reset}` : `${yellow}⚠${reset}`;
+      const statusIcon = r.status === "completed" ? `${green}✓${reset}` : `${yellow}!${reset}`;
       const modeBadge = formatModeBadge(r.mode);
       const dateStr = r.startedAt ? new Date(r.startedAt).toLocaleTimeString() : "";
       console.log(`  ${statusIcon} ${bold}${r.runId}${reset} ${modeBadge} ${dim}${r.command?.join(" ") || ""} (${dateStr})${reset}`);
@@ -360,7 +379,7 @@ ${cyan}Flight Recorder for Autonomous AI Workflows${reset} ${dim}· v0.4.5${rese
   const latestRunId = recentRuns[0]?.runId || "<runId>";
   const latestTraceId = recentRuns[0]?.traceId || "<traceId>";
   if (!collectorOnline || !orchestratorOnline) {
-    console.log(`\n${yellow}Tip:${c.reset} Start local services with ${brightCyan}npm run dev${reset} to enable recording, replay, and Web UI.`);
+    console.log(`\n${yellow}Tip:${c.reset} Start all local services in one shot with ${brightCyan}npx @aerograph/studio up${reset} (or ${brightCyan}aerorepl up${reset}).`);
   }
 
   console.log(`\n${bold}Quick Commands:${reset}`);
@@ -374,6 +393,8 @@ ${cyan}Flight Recorder for Autonomous AI Workflows${reset} ${dim}· v0.4.5${rese
   console.log(`  ${brightCyan}aerorepl session ${latestRunId}${reset}          Interactive REPL (/spans, /step, /fork)`);
   console.log(`  ${brightCyan}aerorepl list${reset}                            List all recorded, replayed, and forked runs`);
   console.log(`  ${brightCyan}aerorepl status ${latestRunId}${reset}           Inspect run status, errors, and trace ID`);
+  console.log(`  ${brightCyan}aerorepl up${reset}                              Launch Collector, Orchestrator & Web UI`);
+  console.log(`  ${brightCyan}aerorepl upgrade${reset}                         Check for & install latest AeroGraph CLI`);
   console.log(`  ${brightCyan}aerorepl config get -p <project>${reset}         View workspace command, venv & policy`);
 
   console.log(`\n${dim}Web UI:${reset}     ${cyan}http://localhost:5173${reset}`);
@@ -390,7 +411,7 @@ export function createProgram(customClient?: AereplClient): Command {
   program
     .name("aerorepl")
     .description("Interactive CLI for AeroGraph deterministic replay, recording, and step inspection.")
-    .version("0.4.5")
+    .version(getInstalledAeroreplVersion())
     .enablePositionalOptions()
     .action(async () => {
       await renderLandingScreen(config, client);
@@ -1097,6 +1118,63 @@ ${c.bold}Guided Examples:${c.reset}
         });
       } catch (err: any) {
         handleError(err);
+      }
+    });
+
+  program
+    .command("up")
+    .description("Start Collector, Orchestrator, and Web UI in one command")
+    .option("--port <port>", "Collector + Web UI port", (v) => parseInt(v, 10), 4317)
+    .option("--orch-port <port>", "Orchestrator port", (v) => parseInt(v, 10), 4318)
+    .option("--db <path>", "SQLite database path", ".aerograph/afr.sqlite")
+    .option("--no-open", "Do not open browser automatically")
+    .action(async (opts: { port: number; orchPort: number; db: string; open: boolean }) => {
+      try {
+        await runUpCommand({
+          port: opts.port,
+          orchPort: opts.orchPort,
+          db: opts.db,
+          open: opts.open
+        });
+      } catch (err: any) {
+        console.error(`Failed to start AeroGraph: ${err?.message || err}`);
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("upgrade")
+    .description("Check for and install the latest @aerograph/aerorepl release")
+    .option("--check", "Check for updates without installing", false)
+    .action(async (opts: { check: boolean }) => {
+      try {
+        const res = await fetch("https://registry.npmjs.org/@aerograph/aerorepl/latest", {
+          signal: AbortSignal.timeout(5000)
+        });
+        if (!res.ok) throw new Error(`Registry returned HTTP ${res.status}`);
+        const data = (await res.json()) as { version?: string };
+        const latest = data.version || "unknown";
+        const current = getInstalledAeroreplVersion();
+        if (latest === current) {
+          console.log(`${c.green}✓${c.reset} @aerograph/aerorepl is up to date (${c.bold}v${current}${c.reset}).`);
+          return;
+        }
+        console.log(`${c.yellow}◆${c.reset} Update available: ${c.dim}v${current}${c.reset} ${c.brightCyan}▸${c.reset} ${c.green}v${latest}${c.reset}`);
+        if (opts.check) {
+          console.log(`  Run ${c.brightCyan}aerorepl upgrade${c.reset} or ${c.brightCyan}npm install -g @aerograph/aerorepl@${latest}${c.reset}`);
+          return;
+        }
+        const { spawnSync } = await import("child_process");
+        const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+        const r = spawnSync(npmCmd, ["install", "-g", `@aerograph/aerorepl@${latest}`], { stdio: "inherit", shell: false });
+        if (r.status !== 0) {
+          console.error(`${c.red}✗${c.reset} Upgrade failed. Run manually: ${c.brightCyan}npm install -g @aerograph/aerorepl@${latest}${c.reset}`);
+          process.exit(1);
+        }
+        console.log(`${c.green}✓${c.reset} Upgraded @aerograph/aerorepl to ${c.green}v${latest}${c.reset}.`);
+      } catch (err: any) {
+        console.error(`${c.red}✗${c.reset} Upgrade check failed: ${err?.message || err}`);
+        process.exit(1);
       }
     });
 

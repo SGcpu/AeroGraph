@@ -208,10 +208,12 @@ AeroGraph's analytics engine provides transparent financial and performance acco
 
 AeroGraph executes agent workflows in an **automated, headless environment** when recording, replaying, or forking. To ensure smooth, crash-free execution, follow two simple practices:
 
-#### 1. Pass Inputs via Arguments or Environment Variables (Avoid bare `input()`)
-In background, UI-driven, or CI runs, no interactive keyboard terminal is attached. If a script calls bare `input()`, Python will encounter an `EOFError`.
+#### 1. Interactive `input()` / `readline` & CLI Arguments
+In v0.5.0+, AeroGraph's zero-refactor runtime shim (`sitecustomize.py` for Python, `--require @aerograph/sdk/shim` for Node) automatically intercepts `builtins.input()` and `readline`:
+- **CLI / Web UI Record Mode**: Prompts interactively in the terminal or via an inline Web UI input modal.
+- **Replay / Pre-Fork Mode**: Serves recorded `human_input` turns directly from the cassette in `<100ms` with zero `EOFError`.
 
-Instead, structure your script to accept inputs from CLI arguments or environment variables, with a safe fallback:
+For fully non-interactive CI scripts, you can still accept inputs via CLI arguments or environment variables:
 
 ```python
 import sys
@@ -283,9 +285,29 @@ See [Deterministic Replay Quickstart](specs/006-deterministic-replay/quickstart.
 
 ## Development & Running Components
 
-### Prerequisites
+### One-Shot Quick Start (`npx @aerograph/studio up`)
+Start Collector (`:4317`, serving the prebuilt Web UI), Orchestrator (`:4318`), and automatically resolve/verify `aerograph-replay-core` in a single command:
+
+```sh
+# One-shot without installing:
+npx @aerograph/studio up
+# or using the unscoped alias:
+npx aerograph-studio up
+
+# Or install globally and use `aerograph` directly:
+npm install -g @aerograph/studio
+aerograph            # show status & quick commands
+aerograph up         # (or: aerograph launch) start Collector + Orchestrator + Web UI
+aerograph upgrade    # check for & install updates
+```
+
+Flags: `--port <port>` (default `4317`), `--orch-port <port>` (default `4318`), `--db <path>` (default `.aerograph/afr.sqlite`), `--no-open`.
+
+> **Note:** The unscoped `aerograph` package on npm is an unrelated third-party project. Official AeroGraph packages are published under the `@aerograph/*` scope and `aerograph-studio`.
+
+### Prerequisites (Source Development)
 - **Node.js**: ≥ 18.18.0 (LTS recommended)
-- **Go**: ≥ 1.21 (required for building `aerograph-replay-core`)
+- **Go**: ≥ 1.21 *(optional — only needed if building `aerograph-replay-core` from source; otherwise downloaded & SHA-256 verified automatically from GitHub Releases)*
 - **Python**: ≥ 3.10 with [`uv`](https://github.com/astral-sh/uv) (for Python SDK/adapter workflows)
 
 Install Node dependencies across all workspaces and compile packages:
@@ -787,11 +809,11 @@ recorder_b = FlightRecorder(endpoint="…", actor={"id": "agent-b"}, trace_id=sh
 
 | Scenario | Behaviour |
 |---|---|
-| Collector is down | `EmissionError` raised immediately; no retry by default. Wrap in try/except or add your own retry logic. |
+| Collector is down | Background async queue retries with exponential backoff (3 attempts) and drops with a warning instead of crashing your agent (unless `strictTelemetry=True` / `strictTelemetry: true`). |
 | `parent_span_id=None` | Valid - marks a root event. Only one root per trace is recommended; the UI renders orphaned spans as disconnected nodes. |
 | Duplicate `span_id` | The collector stores all events; the UI de-duplicates by `spanId` - the last write wins for display purposes. |
 | Out-of-order emission | Events are displayed by `occurredAt`. If you emit response before prompt (e.g., due to async timing), the graph still renders correctly. |
-| Very large payloads | The SDK does not chunk or compress. Keep individual event payloads under ~1 MB to avoid collector timeouts. |
+| Very large payloads | SDKs batch and compress payloads with `Content-Encoding: gzip`, and the Collector supports up to `16 MB` per request. |
 | Cross-language traces | `trace_id` and `span_id` are plain strings - share them between Python and TypeScript recorders to merge multi-language agent traces in one graph. |
 
 ---

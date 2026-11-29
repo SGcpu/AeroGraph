@@ -16,6 +16,9 @@ Agents should retrieve only the minimum necessary context required for the curre
 Current implementation tasks:
 specs/001-agent-flight-recorder/tasks.md
 
+## Runtime & Packaging Invariants
+- All agents MUST preserve the runtime layout, SQLite project-segregation (`project_id`, `environment`, per-project `.aerograph/`), SHA-256 binary resolution order, and dynamic CLI version detection documented in `INTERNAL_OPERATIONS.md` (if present locally) and `aerograph_v0_5_build_spec.md`.
+
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan

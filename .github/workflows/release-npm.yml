@@ -51,3 +51,13 @@ jobs:
         run: npm publish -w @aerograph/aerorepl --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish @aerograph/studio
+        run: npm publish -w @aerograph/studio --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish aerograph-studio (CLI alias)
+        run: npm publish -w aerograph-studio --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

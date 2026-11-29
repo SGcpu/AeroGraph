@@ -1,7 +1,9 @@
 import express from "express";
 import cors from "cors";
+import http from "http";
 import path from "path";
 import fs from "fs";
+import { fileURLToPath } from "url";
 import yaml from "js-yaml";
 import { nanoid } from "nanoid";
 import {
@@ -26,10 +28,36 @@ import { createOrchestratorApp, loadProjectConfig, resolveDefaultProjectRoot } f
 import { commandHasExistingScript, resolveCommandScriptPaths } from "./replay/commandResolver.js";
 import { cassetteExists } from "./replay/cassette.js";
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
 export type CreateAppOptions = {
   dbPath?: string;
   enableOrchestrator?: boolean;
+  orchestratorPort?: number;
+  webDistDir?: string | null;
 };
+
+/**
+ * Resolves the prebuilt Web UI dist directory if available.
+ */
+export function resolveWebDistDir(explicitDir?: string | null): string | null {
+  if (explicitDir === null) return null;
+  if (explicitDir && fs.existsSync(path.join(explicitDir, "index.html"))) {
+    return explicitDir;
+  }
+  const candidates = [
+    path.resolve(__dirname, "..", "..", "web", "dist"),
+    path.resolve(__dirname, "..", "web-dist"),
+    path.resolve(process.cwd(), "apps", "web", "dist")
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, "index.html"))) {
+      return dir;
+    }
+  }
+  return null;
+}
 
 export function createApp(options: CreateAppOptions = {}): express.Express {
   const app = express();
@@ -54,11 +82,23 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   if (shouldEnableOrchestrator) {
     const orchestrator = createOrchestratorApp(store, runner);
     app.locals.orchestrator = orchestrator;
-    const ORCH_PORT = Number(process.env.ORCHESTRATOR_PORT ?? 4318);
-    orchestrator.listen(ORCH_PORT, "127.0.0.1", () => {
+    const ORCH_PORT = options.orchestratorPort ?? Number(process.env.ORCHESTRATOR_PORT ?? 4318);
+    const orchServer = orchestrator.listen(ORCH_PORT, "127.0.0.1", () => {
       // eslint-disable-next-line no-console
       console.log(`replay orchestrator listening on http://127.0.0.1:${ORCH_PORT}`);
     });
+    orchServer.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "EADDRINUSE") {
+        console.error(
+          `Error: Orchestrator port ${ORCH_PORT} is already in use. ` +
+            `Stop the existing process or pass --orch-port <port>.`
+        );
+      } else {
+        console.error(`Orchestrator server error:`, err);
+      }
+      process.exit(1);
+    });
+    app.locals.orchestratorServer = orchServer;
   }
 
   app.get("/health", (_req, res) => {
@@ -552,14 +592,90 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     }
   });
 
+  const webDistDir = resolveWebDistDir(options.webDistDir);
+  if (webDistDir) {
+    app.use(express.static(webDistDir));
+    app.get("*", (req, res, next) => {
+      if (req.path.startsWith("/v1/") || req.path === "/health") {
+        next();
+        return;
+      }
+      res.sendFile(path.join(webDistDir, "index.html"));
+    });
+  }
+
   return app;
 }
 
-if (process.env.NODE_ENV !== "test") {
-  const PORT = Number(process.env.PORT ?? 4317);
-  const app = createApp();
-  app.listen(PORT, () => {
-    // eslint-disable-next-line no-console
-    console.log(`collector listening on http://localhost:${PORT}`);
+export type StartedCollectorServer = {
+  app: express.Express;
+  server: http.Server;
+  orchestratorServer?: http.Server;
+  port: number;
+  orchestratorPort: number;
+  webUiEnabled: boolean;
+  close: () => Promise<void>;
+};
+
+export async function startCollectorServer(
+  options: CreateAppOptions & { port?: number } = {}
+): Promise<StartedCollectorServer> {
+  const port = options.port ?? Number(process.env.PORT ?? 4317);
+  const orchestratorPort = options.orchestratorPort ?? Number(process.env.ORCHESTRATOR_PORT ?? 4318);
+  const app = createApp({ ...options, orchestratorPort });
+  const webUiEnabled = Boolean(resolveWebDistDir(options.webDistDir));
+
+  const server = await new Promise<http.Server>((resolve, reject) => {
+    const s = app.listen(port, "127.0.0.1", () => {
+      // eslint-disable-next-line no-console
+      console.log(`collector listening on http://127.0.0.1:${port}`);
+      resolve(s);
+    });
+    s.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "EADDRINUSE") {
+        reject(
+          new Error(
+            `Collector port ${port} is already in use. Stop the existing process or pass --port <port>.`
+          )
+        );
+      } else {
+        reject(err);
+      }
+    });
+  });
+
+  const orchestratorServer: http.Server | undefined = app.locals.orchestratorServer;
+  const runner: Runner | undefined = app.locals.runner;
+
+  const close = async () => {
+    runner?.shutdownAll();
+    await Promise.all([
+      new Promise<void>((res) => server.close(() => res())),
+      orchestratorServer
+        ? new Promise<void>((res) => orchestratorServer.close(() => res()))
+        : Promise.resolve()
+    ]);
+  };
+
+  return {
+    app,
+    server,
+    orchestratorServer,
+    port,
+    orchestratorPort,
+    webUiEnabled,
+    close
+  };
+}
+
+const isDirectRun =
+  process.env.NODE_ENV !== "test" &&
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectRun) {
+  startCollectorServer().catch((err) => {
+    console.error(err?.message || err);
+    process.exit(1);
   });
 }

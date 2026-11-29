@@ -1,0 +1,25 @@
+{
+  "name": "aerograph-studio",
+  "version": "0.5.0",
+  "private": false,
+  "description": "Unscoped CLI alias for @aerograph/studio — one-shot launcher for AeroGraph.",
+  "type": "module",
+  "bin": {
+    "aerograph-studio": "./bin.js",
+    "aerograph": "./bin.js"
+  },
+  "files": [
+    "bin.js"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SGcpu/AeroGraph.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@aerograph/studio": "^0.5.0"
+  }
+}
