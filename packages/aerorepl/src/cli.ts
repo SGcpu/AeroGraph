@@ -5,6 +5,7 @@ import readline from "readline";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { renderAereplBanner } from "./aerorepl-banner.js";
 import yaml from "js-yaml";
 import { AereplClient, SessionInfo } from "./client.js";
 import { runUpCommand } from "./up.js";
@@ -268,15 +269,9 @@ export async function renderLandingScreen(
   const reset = "\x1b[0m";
 
   const version = getInstalledAeroreplVersion();
-  const banner = `
-${brightCyan}   ___  ___ ___  ___   ____ ___    _   ___ _  _ 
-  / _ \\/ __| _ \\/ _ \\ / ___| _ \\  /_\\ | _ \\ || |
- / /_\\ \\ _| |   / (_) | | _| |   / _ \\|  _/ __ |
-/_/   \\_\\___|_|_\\\\___/ \\____|_| /_/ \\_\\_| |_||_|${reset}
-${cyan}Flight Recorder for Autonomous AI Workflows${reset} ${dim}· v${version}${reset}
-`;
+  console.log(renderAereplBanner(version));
 
-  console.log(banner);
+  
 
   const collectorUrl = client.collectorUrl || config.collectorUrl || "http://localhost:4317";
   const orchestratorUrl = client.orchestratorUrl || config.orchestratorUrl || "http://localhost:4318";
@@ -1181,7 +1176,18 @@ ${c.bold}Guided Examples:${c.reset}
   return program;
 }
 
-if (process.argv[1] && process.argv[1].endsWith("cli.js")) {
+function isAeroreplEntry(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    const resolvedArgv = fs.realpathSync(process.argv[1]);
+    const selfPath = fs.realpathSync(fileURLToPath(import.meta.url));
+    return resolvedArgv === selfPath || resolvedArgv.endsWith("cli.js");
+  } catch {
+    return process.argv[1].endsWith("cli.js");
+  }
+}
+
+if (isAeroreplEntry()) {
   const program = createProgram();
   program.parseAsync(process.argv).catch((err) => {
     console.error(`Fatal: ${err.message || String(err)}`);

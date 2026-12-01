@@ -1,6 +1,6 @@
 {
   "name": "@aerograph/aerorepl",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": false,
   "description": "Interactive CLI for AeroGraph deterministic replay, recording, and step inspection.",
   "type": "module",
@@ -22,7 +22,7 @@
   },
   "scripts": {
     "prebuild": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');const p='dist/cli.js';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace(/\\r\\n/g,'\\n'))\"",
     "dev": "tsc -p tsconfig.json --watch",
     "test": "vitest run",
     "lint": "eslint ."
