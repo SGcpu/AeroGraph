@@ -65,5 +65,12 @@ function fixRelativeEsmExtensions(dir) {
 
 fixRelativeEsmExtensions(targetCollector);
 
+// Ensure POSIX LF line endings on CLI entrypoints (macOS/Linux shebang requirement)
+const studioCliJs = path.join(studioRoot, "dist", "cli.js");
+if (fs.existsSync(studioCliJs)) {
+  const cliText = fs.readFileSync(studioCliJs, "utf-8").replace(/\r\n/g, "\n");
+  fs.writeFileSync(studioCliJs, cliText, "utf-8");
+}
+
 console.log(`[studio] Bundled collector -> ${targetCollector}`);
 console.log(`[studio] Bundled web-dist  -> ${targetWebDist}`);

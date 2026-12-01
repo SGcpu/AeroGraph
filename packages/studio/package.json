@@ -1,6 +1,6 @@
 {
   "name": "@aerograph/studio",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": false,
   "description": "One-shot launcher for AeroGraph Collector, Orchestrator, and Web UI.",
   "type": "module",

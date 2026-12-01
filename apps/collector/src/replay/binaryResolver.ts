@@ -252,25 +252,49 @@ export async function ensureReplayCoreBinary(options: ResolveBinaryOptions = {})
   const binaryUrl = `${releaseBase}/v${version}/${assetName}`;
   const fetcher = options.fetchImpl ?? ((u: string) => httpsGetBuffer(u));
 
+  let effectiveVersion = version;
   let checksumsBuf: Buffer;
   try {
     options.onProgress?.(`Downloading checksums from ${checksumsUrl}...`);
     checksumsBuf = await fetcher(checksumsUrl);
   } catch (err: any) {
-    const inPath = findInPath(platform, options.env ?? process.env);
-    if (inPath) return inPath;
-    throw new Error(
-      `Failed to download aerograph-replay-core checksums (${err?.message || err}). ` +
-        `If offline, build packages/replay-core or set AERO_REPLAY_CORE_BIN.`
-    );
+    // If a CLI patch release (e.g. 0.5.1) has no separate binary release, fall back to v<major>.<minor>.0
+    const patchFallback = version.replace(/^(\d+\.\d+)\.\d+$/, "$1.0");
+    if (patchFallback !== version && /HTTP 404/i.test(err?.message || "")) {
+      const fallbackChecksumsUrl = `${releaseBase}/v${patchFallback}/checksums.txt`;
+      try {
+        options.onProgress?.(`No v${version} binary release; falling back to v${patchFallback}...`);
+        checksumsBuf = await fetcher(fallbackChecksumsUrl);
+        effectiveVersion = patchFallback;
+      } catch (fallbackErr: any) {
+        const inPath = findInPath(platform, options.env ?? process.env);
+        if (inPath) return inPath;
+        throw new Error(
+          `Failed to download aerograph-replay-core checksums (${fallbackErr?.message || fallbackErr}). ` +
+            `If offline, build packages/replay-core or set AERO_REPLAY_CORE_BIN.`
+        );
+      }
+    } else {
+      const inPath = findInPath(platform, options.env ?? process.env);
+      if (inPath) return inPath;
+      throw new Error(
+        `Failed to download aerograph-replay-core checksums (${err?.message || err}). ` +
+          `If offline, build packages/replay-core or set AERO_REPLAY_CORE_BIN.`
+      );
+    }
   }
+
+  const effectiveBinaryUrl =
+    effectiveVersion === version
+      ? binaryUrl
+      : `${releaseBase}/v${effectiveVersion}/${assetName}`;
 
   const expectedHash = parseChecksumForAsset(checksumsBuf.toString("utf-8"), assetName);
 
-  options.onProgress?.(`Downloading ${assetName} (v${version})...`);
+  options.onProgress?.(`Downloading ${assetName} (v${effectiveVersion})...`);
   let binaryBuf: Buffer;
   try {
-    binaryBuf = await fetcher(binaryUrl);
+    binaryBuf = await fetcher(effectiveBinaryUrl);
   } catch (err: any) {
     const inPath = findInPath(platform, options.env ?? process.env);
     if (inPath) return inPath;

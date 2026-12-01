@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import { Command } from "commander";
-import { pathToFileURL } from "url";
+import fs from "fs";
+import { fileURLToPath, pathToFileURL } from "url";
 import { resolveCollectorModule, runUpCommand } from "./up.js";
 import { ansi, icons, renderBox, renderStudioBanner } from "./ui.js";
 import { getInstalledStudioVersion, runUpgradeCommand } from "./upgrade.js";
@@ -137,11 +138,22 @@ ${ansi.bold}Examples:${ansi.reset}
   return program;
 }
 
-const isEntry =
-  Boolean(process.argv[1]) &&
-  (process.argv[1].endsWith("cli.js") || process.argv[1].endsWith("bin.js"));
+function isCliEntry(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    const resolvedArgv = fs.realpathSync(process.argv[1]);
+    const selfPath = fs.realpathSync(fileURLToPath(import.meta.url));
+    return (
+      resolvedArgv === selfPath ||
+      resolvedArgv.endsWith("bin.js") ||
+      resolvedArgv.endsWith("cli.js")
+    );
+  } catch {
+    return process.argv[1].endsWith("cli.js") || process.argv[1].endsWith("bin.js");
+  }
+}
 
-if (isEntry) {
+if (isCliEntry()) {
   const program = createStudioProgram();
   program.parseAsync(process.argv).catch((err) => {
     console.error(`${icons.err} Fatal: ${err?.message || String(err)}`);

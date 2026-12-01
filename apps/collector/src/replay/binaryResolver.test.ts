@@ -144,4 +144,37 @@ describe("binaryResolver", () => {
       )
     ).toThrow(/not found in checksums\.txt/);
   });
+
+  it("falls back to v<major>.<minor>.0 when patch release returns HTTP 404", async () => {
+    const cacheRoot = path.join(tmpDir, "cache");
+    const fakeBinary = Buffer.from("patch-fallback-binary");
+    const sha = crypto.createHash("sha256").update(fakeBinary).digest("hex");
+    const checksums = `${sha}  aerograph-replay-core-darwin-arm64\n`;
+
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes("/v0.5.1/")) {
+        throw new Error("HTTP 404 fetching " + url);
+      }
+      if (url.endsWith("/v0.5.0/checksums.txt")) {
+        return Buffer.from(checksums, "utf-8");
+      }
+      if (url.endsWith("/v0.5.0/aerograph-replay-core-darwin-arm64")) {
+        return fakeBinary;
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const resolved = await ensureReplayCoreBinary({
+      version: "0.5.1",
+      cacheRoot,
+      cwd: tmpDir,
+      env: {},
+      platform: "darwin",
+      arch: "arm64",
+      fetchImpl
+    });
+
+    expect(fs.existsSync(resolved)).toBe(true);
+    expect(fs.readFileSync(resolved).equals(fakeBinary)).toBe(true);
+  });
 });
