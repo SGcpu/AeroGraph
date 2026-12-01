@@ -1160,10 +1160,20 @@ ${c.bold}Guided Examples:${c.reset}
           return;
         }
         const { spawnSync } = await import("child_process");
-        const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-        const r = spawnSync(npmCmd, ["install", "-g", `@aerograph/aerorepl@${latest}`], { stdio: "inherit", shell: false });
-        if (r.status !== 0) {
-          console.error(`${c.red}✗${c.reset} Upgrade failed. Run manually: ${c.brightCyan}npm install -g @aerograph/aerorepl@${latest}${c.reset}`);
+        const r =
+          process.platform === "win32"
+            ? spawnSync(
+                process.env.ComSpec || "cmd.exe",
+                ["/d", "/s", "/c", "npm.cmd", "install", "-g", `@aerograph/aerorepl@${latest}`],
+                { stdio: "inherit", shell: false }
+              )
+            : spawnSync("npm", ["install", "-g", `@aerograph/aerorepl@${latest}`], {
+                stdio: "inherit",
+                shell: false
+              });
+        if (r.error || r.status !== 0) {
+          const reason = r.error ? ` (${r.error.message})` : "";
+          console.error(`${c.red}✗${c.reset} Upgrade failed${reason}. Run manually: ${c.brightCyan}npm install -g @aerograph/aerorepl@${latest}${c.reset}`);
           process.exit(1);
         }
         console.log(`${c.green}✓${c.reset} Upgraded @aerograph/aerorepl to ${c.green}v${latest}${c.reset}.`);

@@ -1,6 +1,6 @@
 {
   "name": "aerograph-studio",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": false,
   "description": "Unscoped CLI alias for @aerograph/studio — one-shot launcher for AeroGraph.",
   "type": "module",
@@ -21,6 +21,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@aerograph/studio": "^0.5.1"
+    "@aerograph/studio": "^0.5.2"
   }
 }
