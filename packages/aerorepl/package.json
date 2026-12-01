@@ -1,6 +1,6 @@
 {
   "name": "@aerograph/aerorepl",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": false,
   "description": "Interactive CLI for AeroGraph deterministic replay, recording, and step inspection.",
   "type": "module",

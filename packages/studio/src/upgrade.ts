@@ -76,11 +76,17 @@ function fetchHttpsText(url: string): Promise<string> {
 
 function runNpmGlobalInstall(args: string[]): Promise<number> {
   return new Promise((resolve, reject) => {
-    const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-    const child = child_process.spawn(npmCmd, args, {
-      stdio: "inherit",
-      shell: false
-    });
+    const child =
+      process.platform === "win32"
+        ? child_process.spawn(
+            process.env.ComSpec || "cmd.exe",
+            ["/d", "/s", "/c", "npm.cmd", ...args],
+            { stdio: "inherit", shell: false }
+          )
+        : child_process.spawn("npm", args, {
+            stdio: "inherit",
+            shell: false
+          });
     child.on("error", reject);
     child.on("close", (code) => resolve(code ?? 1));
   });
@@ -156,12 +162,24 @@ export async function runUpgradeCommand(options: UpgradeOptions = {}): Promise<{
 
   console.log(`\n${icons.arrow} Installing @aerograph/studio@${latest} and aerograph-studio@${latest}...`);
   const installer = options.runNpmInstallImpl ?? runNpmGlobalInstall;
-  const exitCode = await installer([
-    "install",
-    "-g",
-    `@aerograph/studio@${latest}`,
-    `aerograph-studio@${latest}`
-  ]);
+  let exitCode: number;
+  try {
+    exitCode = await installer([
+      "install",
+      "-g",
+      `@aerograph/studio@${latest}`,
+      `aerograph-studio@${latest}`
+    ]);
+  } catch (err: any) {
+    console.log(
+      renderBox("Automatic Upgrade Failed", [
+        `${icons.err} Failed to launch npm: ${ansi.dim}${err?.message || err}${ansi.reset}`,
+        `${icons.bullet} Run manually:`,
+        `  ${ansi.brightCyan}npm install -g @aerograph/studio@${latest} aerograph-studio@${latest}${ansi.reset}`
+      ])
+    );
+    throw err;
+  }
 
   if (exitCode !== 0) {
     console.log(
