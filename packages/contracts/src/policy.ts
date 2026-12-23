@@ -27,7 +27,8 @@ export type NormalizationPolicy = z.infer<typeof normalizationPolicySchema>;
 
 export const toolSafetyPolicySchema = z.object({
   tools: z.array(safetyRuleSchema).default([]),
-  normalization: normalizationPolicySchema.optional()
+  normalization: normalizationPolicySchema.optional(),
+  fast_forward_sleeps: z.boolean().optional()
 });
 export type ToolSafetyPolicy = z.infer<typeof toolSafetyPolicySchema>;
 export const replaySafetyPolicySchema = toolSafetyPolicySchema;

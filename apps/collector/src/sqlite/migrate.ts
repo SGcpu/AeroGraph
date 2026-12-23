@@ -142,6 +142,13 @@ export function runMigrations(db: Database): void {
 
   // Ensure any legacy or replay derivations have valid forked_from_span_id (min(1) in contracts)
   db.exec(`UPDATE trace_derivations SET forked_from_span_id = 'root' WHERE forked_from_span_id = '' OR forked_from_span_id IS NULL;`);
+
+  // Migration 008: Reasoning / thinking token accounting (v0.5.4)
+  const postEventCols = new Set((db.prepare("PRAGMA table_info(events)").all() as any[]).map((c) => c.name));
+  if (!postEventCols.has("usage_reasoning_tokens")) {
+    db.exec(`ALTER TABLE events ADD COLUMN usage_reasoning_tokens INTEGER DEFAULT NULL;`);
+  }
+  db.exec(`INSERT OR IGNORE INTO schema_migrations (version) VALUES ('008_reasoning_tokens');`);
 }
 
 

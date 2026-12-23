@@ -43,6 +43,8 @@ class TelemetryUsage(BaseModel):
     outputTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
     totalTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
     cachedTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    cachedInputTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    reasoningTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
 
 
 class ActorKind(Enum):
@@ -194,6 +196,11 @@ class ResponseEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['response']
     payload: ResponsePayload
 
@@ -223,6 +230,11 @@ class ToolCallEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['tool_call']
     payload: ToolCallPayload
 
@@ -252,6 +264,11 @@ class ToolResultEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['tool_result']
     payload: ToolResultPayload
 
@@ -281,6 +298,11 @@ class HandoffEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['handoff']
     payload: HandoffPayload
 
@@ -310,6 +332,11 @@ class StateSnapshotEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['state_snapshot']
     payload: StateSnapshotPayload
 
@@ -339,6 +366,11 @@ class RetrieverEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['retriever']
     payload: RetrieverPayload
 
@@ -368,6 +400,11 @@ class CheckpointEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['checkpoint']
     payload: CheckpointPayload
 
@@ -411,6 +448,11 @@ class HumanInputEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['human_input']
     payload: HumanInputPayload
 
@@ -485,6 +527,11 @@ class PromptEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['prompt']
     payload: PromptPayload
 
@@ -514,6 +561,11 @@ class ErrorEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['error']
     payload: ErrorPayload
 
@@ -543,6 +595,11 @@ class NoteEvent(BaseModel):
     effectiveClass: str | None = None
     branchId: str | None = None
     localSeq: FieldSchema231 | None = None
+    runSeq: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    transientRetry: bool | None = None
+    toolSchemaDrift: bool | None = None
+    recordedToolsHash: str | None = None
+    currentToolsHash: str | None = None
     kind: Literal['note']
     payload: dict[str, Any]
 

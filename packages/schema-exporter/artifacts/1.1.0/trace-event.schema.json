@@ -3,7 +3,7 @@
   "title": "AeroGraph TraceEvent Schema",
   "description": "Language-neutral JSON Schema artifact exported from @aerograph/contracts. Used to generate and validate non-TypeScript runtime bindings.",
   "schemaVersion": "1.1.0",
-  "generatedAt": "2026-12-23T10:38:05.262Z",
+  "generatedAt": "2026-12-23T12:17:17.598Z",
   "traceEventSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "oneOf": [
@@ -214,6 +214,35 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "kind": {
@@ -473,6 +502,35 @@
               }
             ]
           },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string",
             "const": "response"
@@ -545,6 +603,16 @@
                     "maximum": 9007199254740991
                   },
                   "cachedTokens": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "cachedInputTokens": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "reasoningTokens": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991
@@ -776,6 +844,35 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "kind": {
@@ -1019,6 +1116,35 @@
               }
             ]
           },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string",
             "const": "tool_result"
@@ -1258,6 +1384,35 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "kind": {
@@ -1510,6 +1665,35 @@
               }
             ]
           },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string",
             "const": "error"
@@ -1760,6 +1944,35 @@
               }
             ]
           },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string",
             "const": "note"
@@ -1991,6 +2204,35 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "kind": {
@@ -2256,6 +2498,35 @@
               }
             ]
           },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string",
             "const": "retriever"
@@ -2519,6 +2790,35 @@
               }
             ]
           },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string",
             "const": "checkpoint"
@@ -2766,6 +3066,35 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "runSeq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "transientRetry": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "toolSchemaDrift": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recordedToolsHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentToolsHash": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "kind": {
@@ -3057,6 +3386,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "prompt"
@@ -3314,6 +3672,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "response"
@@ -3386,6 +3773,16 @@
                           "maximum": 9007199254740991
                         },
                         "cachedTokens": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "cachedInputTokens": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "reasoningTokens": {
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 9007199254740991
@@ -3617,6 +4014,35 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "kind": {
@@ -3860,6 +4286,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "tool_result"
@@ -4099,6 +4554,35 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "kind": {
@@ -4351,6 +4835,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "error"
@@ -4601,6 +5114,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "note"
@@ -4832,6 +5374,35 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "kind": {
@@ -5097,6 +5668,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "retriever"
@@ -5360,6 +5960,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "checkpoint"
@@ -5607,6 +6236,35 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "kind": {
@@ -6094,6 +6752,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "prompt"
@@ -6351,6 +7038,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "response"
@@ -6423,6 +7139,16 @@
                           "maximum": 9007199254740991
                         },
                         "cachedTokens": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "cachedInputTokens": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "reasoningTokens": {
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 9007199254740991
@@ -6654,6 +7380,35 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "kind": {
@@ -6897,6 +7652,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "tool_result"
@@ -7136,6 +7920,35 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "kind": {
@@ -7388,6 +8201,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "error"
@@ -7638,6 +8480,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "note"
@@ -7869,6 +8740,35 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "kind": {
@@ -8134,6 +9034,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "retriever"
@@ -8397,6 +9326,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "checkpoint"
@@ -8646,6 +9604,35 @@
                     }
                   ]
                 },
+                "runSeq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transientRetry": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "toolSchemaDrift": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "recordedToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currentToolsHash": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "type": "string",
                   "const": "human_input"
@@ -8885,6 +9872,16 @@
             "maximum": 9007199254740991
           },
           "cachedTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cachedInputTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reasoningTokens": {
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
@@ -9324,6 +10321,21 @@
           "localSeq": {
             "$ref": "#/definitions/__schema23"
           },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
+          },
           "kind": {
             "type": "string",
             "const": "prompt"
@@ -9504,6 +10516,35 @@
           }
         ]
       },
+      "__schema24": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991
+      },
+      "__schema25": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "__schema26": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "__schema27": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "__schema28": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "ResponseEvent": {
         "type": "object",
         "properties": {
@@ -9578,6 +10619,21 @@
           },
           "localSeq": {
             "$ref": "#/definitions/__schema23"
+          },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
           },
           "kind": {
             "type": "string",
@@ -9674,6 +10730,21 @@
           "localSeq": {
             "$ref": "#/definitions/__schema23"
           },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
+          },
           "kind": {
             "type": "string",
             "const": "tool_call"
@@ -9768,6 +10839,21 @@
           },
           "localSeq": {
             "$ref": "#/definitions/__schema23"
+          },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
           },
           "kind": {
             "type": "string",
@@ -9864,6 +10950,21 @@
           "localSeq": {
             "$ref": "#/definitions/__schema23"
           },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
+          },
           "kind": {
             "type": "string",
             "const": "handoff"
@@ -9959,6 +11060,21 @@
           "localSeq": {
             "$ref": "#/definitions/__schema23"
           },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
+          },
           "kind": {
             "type": "string",
             "const": "error"
@@ -10053,6 +11169,21 @@
           },
           "localSeq": {
             "$ref": "#/definitions/__schema23"
+          },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
           },
           "kind": {
             "type": "string",
@@ -10153,6 +11284,21 @@
           "localSeq": {
             "$ref": "#/definitions/__schema23"
           },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
+          },
           "kind": {
             "type": "string",
             "const": "state_snapshot"
@@ -10248,6 +11394,21 @@
           "localSeq": {
             "$ref": "#/definitions/__schema23"
           },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
+          },
           "kind": {
             "type": "string",
             "const": "retriever"
@@ -10342,6 +11503,21 @@
           },
           "localSeq": {
             "$ref": "#/definitions/__schema23"
+          },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
           },
           "kind": {
             "type": "string",
@@ -10470,6 +11646,21 @@
           },
           "localSeq": {
             "$ref": "#/definitions/__schema23"
+          },
+          "runSeq": {
+            "$ref": "#/definitions/__schema24"
+          },
+          "transientRetry": {
+            "$ref": "#/definitions/__schema25"
+          },
+          "toolSchemaDrift": {
+            "$ref": "#/definitions/__schema26"
+          },
+          "recordedToolsHash": {
+            "$ref": "#/definitions/__schema27"
+          },
+          "currentToolsHash": {
+            "$ref": "#/definitions/__schema28"
           },
           "kind": {
             "type": "string",

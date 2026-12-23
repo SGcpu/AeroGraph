@@ -63,7 +63,11 @@ export type Api = {
   }): Promise<{ runId: string; traceId: string; status: string }>;
   getInputWait(runId: string): Promise<{ waiting: boolean; turn: number | null; prompt: string | null }>;
   submitInput(runId: string, turn: number, payload: string): Promise<{ ok: boolean }>;
-  replayTrace(traceId: string, cassetteRunId?: string): Promise<ReplayRunResponse>;
+  replayTrace(
+    traceId: string,
+    cassetteRunId?: string,
+    options?: { skipTransientErrors?: boolean; fastForwardSleeps?: boolean }
+  ): Promise<ReplayRunResponse>;
   getRun(runId: string): Promise<GetRunResponse>;
   cancelRun(runId: string): Promise<{ success: boolean; message: string }>;
   forkAndResume(
@@ -78,6 +82,8 @@ export type Api = {
       executablePath?: string;
       mode?: "fork" | "record";
       inboundOverrides?: Record<string, string>;
+      skipTransientErrors?: boolean;
+      fastForwardSleeps?: boolean;
     }
   ): Promise<ForkAndResumeResponse>;
   getRuntimeMetadata(traceId: string): Promise<{
@@ -169,11 +175,15 @@ export function createApi(
       if (!res.ok) throw new Error(await res.text());
     },
 
-    async replayTrace(traceId, cassetteRunId) {
+    async replayTrace(traceId, cassetteRunId, options) {
       const res = await fetch(`${base}/v1/traces/${encodeURIComponent(traceId)}/replay`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cassetteRunId })
+        body: JSON.stringify({
+          cassetteRunId,
+          skipTransientErrors: options?.skipTransientErrors,
+          fastForwardSleeps: options?.fastForwardSleeps
+        })
       });
       if (!res.ok) throw new Error(await res.text());
       return await res.json();
@@ -275,7 +285,9 @@ export function createApi(
           virtualEnv: options?.virtualEnv,
           executablePath: options?.executablePath,
           mode: options?.mode,
-          inboundOverrides: options?.inboundOverrides
+          inboundOverrides: options?.inboundOverrides,
+          skipTransientErrors: options?.skipTransientErrors,
+          fastForwardSleeps: options?.fastForwardSleeps
         })
       });
       if (!res.ok) throw new Error(await res.text());

@@ -362,7 +362,9 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       projectRoot,
       cassetteRunId,
       virtualEnv,
-      executablePath
+      executablePath,
+      skipTransientErrors: Boolean(body.skipTransientErrors),
+      fastForwardSleeps: Boolean(body.fastForwardSleeps)
     }).catch((err) => {
       console.error(`[Server] Background replay run ${runId} failed:`, err);
     });
@@ -503,7 +505,9 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       forkOverrides: overrides,
       virtualEnv,
       executablePath,
-      inboundOverrides: parseResult.data.inboundOverrides
+      inboundOverrides: parseResult.data.inboundOverrides,
+      skipTransientErrors: parseResult.data.skipTransientErrors,
+      fastForwardSleeps: parseResult.data.fastForwardSleeps
     }).catch((err) => {
       console.error(`[Server] Background ${executionMode} run ${runId} failed:`, err);
     });

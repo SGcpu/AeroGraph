@@ -115,14 +115,18 @@ function ModelBreakdown({ entries }: { entries: TraceStats["modelBreakdown"] }) 
 export function TraceAnalyticsPanel({
   stats,
   routingSummary,
+  toolIntegrity,
   parentTraceId,
   onCompareWithParent,
+  onSelectSpan,
   loading
 }: {
   stats: TraceStats | null;
   routingSummary?: TraceAnalysis["routingSummary"];
+  toolIntegrity?: TraceAnalysis["toolIntegrity"];
   parentTraceId?: string | null;
   onCompareWithParent?: (parentId: string) => void;
+  onSelectSpan?: (spanId: string) => void;
   loading?: boolean;
 }) {
   if (loading) {
@@ -287,7 +291,98 @@ export function TraceAnalyticsPanel({
             <StatBadge label="Total" value={fmt(stats.totalTokens)} />
           </div>
         )}
+
+        {/* v0.5.4: Provider KV-Cache Hit % & Reasoning Token Telemetry (always visible) */}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+          <StatBadge
+            label="Prompt Cache Hit"
+            value={stats.promptCacheHitRate != null ? `${stats.promptCacheHitRate}%` : "—"}
+            sub={stats.promptCacheHitTokens != null ? `${fmt(stats.promptCacheHitTokens)} cached input` : "provider KV cache"}
+          />
+          <StatBadge
+            label="Reasoning Tokens"
+            value={fmt(stats.totalReasoningTokens)}
+            sub="hidden thinking"
+          />
+        </div>
       </div>
+
+      {/* v0.5.4: Tool-Call Integrity Diagnostics */}
+      {toolIntegrity && (
+        toolIntegrity.orphanedToolCalls.length > 0 ||
+        toolIntegrity.malformedToolArgs.length > 0 ||
+        (toolIntegrity.schemaDriftWarnings && toolIntegrity.schemaDriftWarnings.length > 0)
+      ) && (
+        <div style={{
+          padding: "8px 10px",
+          borderRadius: 6,
+          background: "rgba(245, 158, 11, 0.08)",
+          border: "1px solid rgba(245, 158, 11, 0.28)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 6,
+          fontSize: 11
+        }}>
+          <div style={{ fontWeight: 600, color: "var(--amber)", display: "flex", alignItems: "center", gap: 5 }}>
+            <span>⚠</span> Tool-Call Integrity Warnings
+          </div>
+          {toolIntegrity.orphanedToolCalls.length > 0 && (
+            <div style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: 10, display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+              <span>Orphaned ({toolIntegrity.orphanedToolCalls.length}):</span>
+              {toolIntegrity.orphanedToolCalls.map((o) => (
+                <button
+                  key={o.toolCallId}
+                  type="button"
+                  onClick={() => onSelectSpan?.(o.spanId)}
+                  style={{
+                    fontSize: 9,
+                    padding: "1px 5px",
+                    borderRadius: 3,
+                    background: "rgba(239,68,68,0.16)",
+                    border: "1px solid rgba(239,68,68,0.35)",
+                    color: "#fca5a5",
+                    cursor: onSelectSpan ? "pointer" : "default",
+                    fontFamily: "var(--font-mono)"
+                  }}
+                  title={`Jump to orphaned tool call span ${o.spanId}`}
+                >
+                  {o.toolName || o.toolCallId}
+                </button>
+              ))}
+            </div>
+          )}
+          {toolIntegrity.malformedToolArgs.length > 0 && (
+            <div style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: 10, display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+              <span>Malformed JSON ({toolIntegrity.malformedToolArgs.length}):</span>
+              {toolIntegrity.malformedToolArgs.map((m, idx) => (
+                <button
+                  key={`${m.spanId}_${idx}`}
+                  type="button"
+                  onClick={() => onSelectSpan?.(m.spanId)}
+                  style={{
+                    fontSize: 9,
+                    padding: "1px 5px",
+                    borderRadius: 3,
+                    background: "rgba(245,158,11,0.18)",
+                    border: "1px solid rgba(245,158,11,0.35)",
+                    color: "#fde68a",
+                    cursor: onSelectSpan ? "pointer" : "default",
+                    fontFamily: "var(--font-mono)"
+                  }}
+                  title={m.error}
+                >
+                  {m.toolName || m.spanId}
+                </button>
+              ))}
+            </div>
+          )}
+          {toolIntegrity.schemaDriftWarnings && toolIntegrity.schemaDriftWarnings.length > 0 && (
+            <div style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: 10 }}>
+              Tool-schema drift detected ({toolIntegrity.schemaDriftWarnings.length}): tools[] definition changed since recording
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Per-model breakdown */}
       <div>

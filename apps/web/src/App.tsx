@@ -108,9 +108,14 @@ const LG_KIND_META: Record<string, { icon: string; label: string; color: string;
 function TraceNode({
   data,
 }: {
-  data: { event: TraceEvent; selected?: boolean };
+  data: {
+    event: TraceEvent;
+    selected?: boolean;
+    orphanedToolCall?: boolean;
+    malformedToolArgs?: boolean;
+  };
 }) {
-  const { event } = data;
+  const { event, orphanedToolCall, malformedToolArgs } = data;
   const meta = KIND_META[event.kind] ?? { label: event.kind };
   const isError = event.status === "error";
   const lgKind = getLangGraphKind(event);
@@ -239,6 +244,74 @@ function TraceNode({
             {(event as any).effectiveClass === "must_execute" ? "🔴 MUST EXECUTE" : "🟢 REPLAY SAFE"}
           </span>
         )}
+        {event.transientRetry && (
+          <span
+            style={{
+              fontSize: 8,
+              padding: "1px 5px",
+              borderRadius: 3,
+              fontWeight: 600,
+              fontFamily: "'JetBrains Mono', monospace",
+              background: "rgba(245,158,11,0.2)",
+              color: "#fbbf24",
+              border: "1px solid rgba(245,158,11,0.4)",
+            }}
+            title="Transient retryable HTTP response (429/502/503/529)"
+          >
+            RETRY
+          </span>
+        )}
+        {event.toolSchemaDrift && (
+          <span
+            style={{
+              fontSize: 8,
+              padding: "1px 5px",
+              borderRadius: 3,
+              fontWeight: 600,
+              fontFamily: "'JetBrains Mono', monospace",
+              background: "rgba(245,158,11,0.2)",
+              color: "#fbbf24",
+              border: "1px solid rgba(245,158,11,0.4)",
+            }}
+            title="Tool schema changed since cassette recording"
+          >
+            DRIFT
+          </span>
+        )}
+        {orphanedToolCall && (
+          <span
+            style={{
+              fontSize: 8,
+              padding: "1px 5px",
+              borderRadius: 3,
+              fontWeight: 600,
+              fontFamily: "'JetBrains Mono', monospace",
+              background: "rgba(239,68,68,0.2)",
+              color: "#f87171",
+              border: "1px solid rgba(239,68,68,0.4)",
+            }}
+            title="Orphaned tool call: no matching tool_result found"
+          >
+            ORPHAN
+          </span>
+        )}
+        {malformedToolArgs && (
+          <span
+            style={{
+              fontSize: 8,
+              padding: "1px 5px",
+              borderRadius: 3,
+              fontWeight: 600,
+              fontFamily: "'JetBrains Mono', monospace",
+              background: "rgba(245,158,11,0.2)",
+              color: "#fde047",
+              border: "1px solid rgba(245,158,11,0.4)",
+            }}
+            title="Malformed JSON tool arguments"
+          >
+            BAD JSON
+          </span>
+        )}
         {step != null && (
           <span
             style={{
@@ -363,6 +436,8 @@ function buildPremiumGraph(
   selectedSpanId: string | null,
   diffSpanIds?: Set<string>,
   loopSpanIds?: Set<string>,
+  orphanedSpanIds?: Set<string>,
+  malformedSpanIds?: Set<string>,
 ): { nodes: Node[]; edges: Edge[] } {
   // Use the advanced dagre-based graph builder from graph.ts
   const base = buildGraph(events);
@@ -374,7 +449,12 @@ function buildPremiumGraph(
     return {
       ...node,
       type: "afrNode",
-      data: { event, selected: event.spanId === selectedSpanId },
+      data: {
+        event,
+        selected: event.spanId === selectedSpanId,
+        orphanedToolCall: orphanedSpanIds?.has(event.spanId) ?? false,
+        malformedToolArgs: malformedSpanIds?.has(event.spanId) ?? false,
+      },
     };
   });
 
@@ -572,6 +652,15 @@ export default function App() {
     return computePlaybackState(events, playbackCursor);
   }, [events, playbackCursor]);
 
+  const orphanedSpanIds = useMemo(
+    () => new Set((analysis?.toolIntegrity?.orphanedToolCalls ?? []).map((o) => o.spanId)),
+    [analysis?.toolIntegrity?.orphanedToolCalls],
+  );
+  const malformedSpanIds = useMemo(
+    () => new Set((analysis?.toolIntegrity?.malformedToolArgs ?? []).map((m) => m.spanId)),
+    [analysis?.toolIntegrity?.malformedToolArgs],
+  );
+
   const graph = useMemo(
     () =>
       buildPremiumGraph(
@@ -579,8 +668,10 @@ export default function App() {
         selected?.event.spanId ?? null,
         diffSpanIds,
         loopSpanIds,
+        orphanedSpanIds,
+        malformedSpanIds,
       ),
-    [visibleEvents, selected, diffSpanIds, loopSpanIds],
+    [visibleEvents, selected, diffSpanIds, loopSpanIds, orphanedSpanIds, malformedSpanIds],
   );
 
   const refreshTraces = useCallback(async () => {
@@ -881,10 +972,70 @@ export default function App() {
             </CollapsibleSection>
           )}
 
+          {/* Per-span Tool-Call Integrity Warning */}
+          {(() => {
+            const orphan = analysis?.toolIntegrity?.orphanedToolCalls.find((o) => o.spanId === e.spanId);
+            const badArg = analysis?.toolIntegrity?.malformedToolArgs.find((m) => m.spanId === e.spanId);
+            if (!orphan && !badArg) return null;
+            return (
+              <div style={{ marginTop: 10, padding: "8px 10px", borderRadius: 6, background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", fontSize: 11, display: "flex", flexDirection: "column", gap: 4 }}>
+                <div style={{ fontWeight: 600, color: "#fbbf24" }}>⚠ Tool-Call Integrity Warning</div>
+                {orphan && (
+                  <div style={{ color: "#fca5a5", fontFamily: "var(--font-mono)", fontSize: 10 }}>
+                    Orphaned tool call: <strong>{orphan.toolName || orphan.toolCallId}</strong> has no matching tool_result.
+                  </div>
+                )}
+                {badArg && (
+                  <div style={{ color: "#fde68a", fontFamily: "var(--font-mono)", fontSize: 10 }}>
+                    {badArg.error}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Replay Metadata */}
-          {(e.replaySource || e.requestKey || e.replayLatencyMs != null || e.tokensSaved != null || e.streamingPreserved !== undefined || (e as any).decision) && (
+          {(e.replaySource || e.requestKey || e.replayLatencyMs != null || e.tokensSaved != null || e.streamingPreserved !== undefined || e.decision || e.runSeq != null || e.transientRetry || e.toolSchemaDrift || (e.kind === "response" && p?.usage && (p.usage.cachedInputTokens != null || p.usage.cachedTokens != null || p.usage.reasoningTokens != null))) && (
             <CollapsibleSection title="Replay Metadata" titleColor={e.replaySource === "cache" ? "#22c55e" : "#3b82f6"}>
               <div className="kv-grid">
+                {e.runSeq != null && (
+                  <div className="kv-row">
+                    <span className="kv-key">run seq</span>
+                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)" }}>#{e.runSeq}</span>
+                  </div>
+                )}
+                {e.transientRetry && (
+                  <div className="kv-row">
+                    <span className="kv-key">transient retry</span>
+                    <span className="kv-val" style={{ color: "#fbbf24", fontWeight: 600, fontSize: 11 }}>
+                      Yes (429 / 502 / 503 / 529)
+                    </span>
+                  </div>
+                )}
+                {e.toolSchemaDrift && (
+                  <div className="kv-row">
+                    <span className="kv-key">schema drift</span>
+                    <span className="kv-val" style={{ color: "#fbbf24", fontFamily: "var(--font-mono)", fontSize: 10 }}>
+                      {String(e.recordedToolsHash || "").slice(0, 8)} → {String(e.currentToolsHash || "").slice(0, 8)}
+                    </span>
+                  </div>
+                )}
+                {e.kind === "response" && p?.usage && (p.usage.cachedInputTokens != null || p.usage.cachedTokens != null) && (
+                  <div className="kv-row">
+                    <span className="kv-key">prompt cache</span>
+                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)", color: "#4ade80" }}>
+                      {Number(p.usage.cachedInputTokens ?? p.usage.cachedTokens).toLocaleString()} cached input
+                    </span>
+                  </div>
+                )}
+                {e.kind === "response" && p?.usage && p.usage.reasoningTokens != null && (
+                  <div className="kv-row">
+                    <span className="kv-key">reasoning</span>
+                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)" }}>
+                      {Number(p.usage.reasoningTokens).toLocaleString()} tokens
+                    </span>
+                  </div>
+                )}
                 {e.replaySource && (
                   <div className="kv-row">
                     <span className="kv-key">replay source</span>
@@ -1901,10 +2052,15 @@ export default function App() {
               <TraceAnalyticsPanel 
                 stats={traceStats} 
                 routingSummary={analysis?.routingSummary}
+                toolIntegrity={analysis?.toolIntegrity}
                 parentTraceId={activeMeta?.derivedFrom?.baseTraceId ?? activeMeta?.replayRun?.sourceTraceId ?? null}
                 onCompareWithParent={(parentId) => {
                   setCompareTargetId(parentId);
                   loadDiff(parentId);
+                }}
+                onSelectSpan={(spanId) => {
+                  const ev = events.find((item) => item.spanId === spanId);
+                  if (ev) setSelected({ event: ev });
                 }}
                 loading={statsLoading} 
               />

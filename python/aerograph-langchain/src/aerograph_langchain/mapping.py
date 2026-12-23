@@ -20,7 +20,7 @@ from aerograph_sdk.contracts.generated import (
     NoteEvent,
     TraceEvent,
 )
-from aerograph_sdk.telemetry.mapper import TelemetryBlock, map_model_info, map_usage
+from aerograph_sdk.telemetry.mapper import TelemetryBlock, extract_provider_usage, map_model_info, map_usage
 from aerograph_langchain.span_ids import derive_span_id
 
 
@@ -91,11 +91,56 @@ def map_llm_end(
     text = text.strip()
 
     llm_output = response.llm_output or {}
-    model_name = llm_output.get("model_name") or llm_output.get("modelName")
-    token_usage = llm_output.get("token_usage") or llm_output.get("tokenUsage")
+    first_gen = response.generations[0][0] if (response.generations and response.generations[0]) else None
+    gen_msg = getattr(first_gen, "message", None)
+    msg_usage_meta = getattr(gen_msg, "usage_metadata", None) if gen_msg is not None else None
+    resp_meta = (getattr(gen_msg, "response_metadata", None) or {}) if gen_msg is not None else {}
+
+    model_name = (
+        llm_output.get("model_name")
+        or llm_output.get("modelName")
+        or resp_meta.get("model_name")
+        or resp_meta.get("model")
+    )
+    token_usage = (
+        llm_output.get("token_usage")
+        or llm_output.get("tokenUsage")
+        or llm_output.get("usage")
+        or resp_meta.get("token_usage")
+        or resp_meta.get("tokenUsage")
+        or resp_meta.get("usage")
+    )
+
+    usage_info = None
+    if isinstance(token_usage, dict):
+        usage_info = extract_provider_usage({"usage": token_usage}) or map_usage(token_usage)
+
+    if isinstance(msg_usage_meta, dict):
+        in_details = msg_usage_meta.get("input_token_details") or {}
+        out_details = msg_usage_meta.get("output_token_details") or {}
+        cached_in = in_details.get("cache_read")
+        if cached_in is None:
+            cached_in = in_details.get("cached_tokens")
+        reasoning = out_details.get("reasoning")
+        if reasoning is None:
+            reasoning = out_details.get("reasoning_tokens")
+        if usage_info is None:
+            usage_info = map_usage(
+                {
+                    "inputTokens": msg_usage_meta.get("input_tokens"),
+                    "outputTokens": msg_usage_meta.get("output_tokens"),
+                    "totalTokens": msg_usage_meta.get("total_tokens"),
+                    "cachedInputTokens": cached_in,
+                    "reasoningTokens": reasoning,
+                }
+            )
+        else:
+            if getattr(usage_info, "cachedInputTokens", None) is None and isinstance(cached_in, int):
+                usage_info = usage_info.model_copy(update={"cachedInputTokens": cached_in})
+            if getattr(usage_info, "reasoningTokens", None) is None and isinstance(reasoning, int):
+                usage_info = usage_info.model_copy(update={"reasoningTokens": reasoning})
 
     model_info = map_model_info({"name": model_name}) if model_name else None
-    usage_info = map_usage(token_usage) if token_usage else None
     telemetry = TelemetryBlock(model=model_info, usage=usage_info) if (model_info or usage_info) else None
 
     return build_response_event(

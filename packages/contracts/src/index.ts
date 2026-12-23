@@ -31,12 +31,16 @@ export const telemetryModelInfoSchema = z.object({
 });
 export type TelemetryModelInfo = z.infer<typeof telemetryModelInfoSchema>;
 
-/** Token usage breakdown. cachedTokens is optional for frameworks that don't expose it. */
+/** Token usage breakdown. Optional fields support providers exposing prompt-cache & reasoning tokens. */
 export const telemetryUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative().optional(),
   outputTokens: z.number().int().nonnegative().optional(),
   totalTokens: z.number().int().nonnegative().optional(),
-  cachedTokens: z.number().int().nonnegative().optional()
+  cachedTokens: z.number().int().nonnegative().optional(),
+  /** Provider KV-cache hit input tokens (cached_tokens / cache_read_input_tokens). */
+  cachedInputTokens: z.number().int().nonnegative().optional(),
+  /** Hidden reasoning/thinking tokens (reasoning_tokens / thinking_tokens / thoughtsTokenCount). */
+  reasoningTokens: z.number().int().nonnegative().optional()
 });
 export type TelemetryUsage = z.infer<typeof telemetryUsageSchema>;
 
@@ -87,7 +91,17 @@ export const replayMetaSchema = z.object({
   /** Deterministic branch path for parallel fan-out correlation (v0.5.0). */
   branchId: z.string().nullable().optional(),
   /** Monotonic per-branch sequence counter for structural causal keys (v0.5.0). */
-  localSeq: z.number().int().nonnegative().nullable().optional()
+  localSeq: z.number().int().nonnegative().nullable().optional(),
+  /** Monotonic per-run logical clock sequence (1, 2, 3, ...) for sub-ms ordering (v0.5.4). */
+  runSeq: z.number().int().positive().optional(),
+  /** True if the recorded HTTP response was a transient retryable status (429/502/503/529) (v0.5.4). */
+  transientRetry: z.boolean().nullable().optional(),
+  /** True if outbound tools[] schema hash differed from recording during replay (v0.5.4). */
+  toolSchemaDrift: z.boolean().nullable().optional(),
+  /** SHA-256 hash of tools[] recorded in the parent cassette (v0.5.4). */
+  recordedToolsHash: z.string().nullable().optional(),
+  /** SHA-256 hash of tools[] sent during replay (v0.5.4). */
+  currentToolsHash: z.string().nullable().optional()
 });
 export type ReplayMeta = z.infer<typeof replayMetaSchema>;
 
@@ -135,7 +149,17 @@ const baseEventSchema = z.object({
   /** Deterministic branch path for parallel fan-out correlation (v0.5.0). */
   branchId: z.string().nullable().optional(),
   /** Monotonic per-branch sequence counter for structural causal keys (v0.5.0). */
-  localSeq: z.number().int().nonnegative().nullable().optional()
+  localSeq: z.number().int().nonnegative().nullable().optional(),
+  /** Monotonic per-run logical clock sequence (1, 2, 3, ...) for sub-ms ordering (v0.5.4). */
+  runSeq: z.number().int().positive().optional(),
+  /** True if the recorded HTTP response was a transient retryable status (429/502/503/529) (v0.5.4). */
+  transientRetry: z.boolean().nullable().optional(),
+  /** True if outbound tools[] schema hash differed from recording during replay (v0.5.4). */
+  toolSchemaDrift: z.boolean().nullable().optional(),
+  /** SHA-256 hash of tools[] recorded in the parent cassette (v0.5.4). */
+  recordedToolsHash: z.string().nullable().optional(),
+  /** SHA-256 hash of tools[] sent during replay (v0.5.4). */
+  currentToolsHash: z.string().nullable().optional()
 });
 
 export const promptPayloadSchema = z.object({ 
@@ -362,6 +386,35 @@ export const traceAnalysisSchema = z.object({
       liveCalls: z.number().int().nonnegative(),
       unclassifiedWarnings: z.number().int().nonnegative()
     })
+    .optional(),
+  toolIntegrity: z
+    .object({
+      orphanedToolCalls: z.array(
+        z.object({
+          toolCallId: z.string().min(1),
+          toolName: z.string().optional(),
+          spanId: z.string().min(1)
+        })
+      ),
+      malformedToolArgs: z.array(
+        z.object({
+          toolCallId: z.string().optional(),
+          toolName: z.string().optional(),
+          spanId: z.string().min(1),
+          error: z.string().min(1)
+        })
+      ),
+      schemaDriftWarnings: z
+        .array(
+          z.object({
+            requestKey: z.string().optional(),
+            recordedHash: z.string().optional(),
+            currentHash: z.string().optional(),
+            message: z.string().min(1)
+          })
+        )
+        .optional()
+    })
     .optional()
 });
 export type TraceAnalysis = z.infer<typeof traceAnalysisSchema>;
@@ -386,7 +439,8 @@ export const modelBreakdownEntrySchema = z.object({
   outputTokens: z.number().int().nonnegative().optional(),
   totalTokens: z.number().int().nonnegative().optional(),
   cachedTokens: z.number().int().nonnegative().optional(),
-  liveTokens: z.number().int().nonnegative().optional()
+  liveTokens: z.number().int().nonnegative().optional(),
+  reasoningTokens: z.number().int().nonnegative().optional()
 });
 export type ModelBreakdownEntry = z.infer<typeof modelBreakdownEntrySchema>;
 
@@ -421,6 +475,12 @@ export const traceStatsSchema = z.object({
   cachedTotalTokens: z.number().int().nonnegative().nullable().optional(),
   /** Percentage of workflow tokens served from cache (0-100). */
   savingsPercentage: z.number().min(0).max(100).nullable().optional(),
+  /** Provider KV-cache hit input tokens across response spans (cached_tokens / cache_read_input_tokens). */
+  promptCacheHitTokens: z.number().int().nonnegative().nullable().optional(),
+  /** Prompt cache hit rate percentage (0-100) across input tokens. */
+  promptCacheHitRate: z.number().min(0).max(100).nullable().optional(),
+  /** Hidden reasoning/thinking tokens emitted by reasoning models. */
+  totalReasoningTokens: z.number().int().nonnegative().nullable().optional(),
   // ── Duration ────────────────────────────────────────────────────────────
   /** Sum of durationMs across all spans that carry that field. */
   totalDurationMs: z.number().int().nonnegative().nullable(),

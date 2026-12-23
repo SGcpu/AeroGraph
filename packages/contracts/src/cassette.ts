@@ -34,6 +34,7 @@ export const inboundTurnSchema = z.object({
   prompt: z.string(),
   payload: z.string(),
   spanId: z.string().nullable().optional(),
+  runSeq: z.number().int().positive().optional(),
   recordedAt: z.string().datetime().optional()
 });
 export type InboundTurn = z.infer<typeof inboundTurnSchema>;
@@ -47,6 +48,7 @@ export const localRetrievalEntrySchema = z.object({
   spanId: z.string().nullable().optional(),
   branchId: z.string().nullable().optional(),
   localSeq: z.number().int().nonnegative().optional(),
+  runSeq: z.number().int().positive().optional(),
   recordedAt: z.string().datetime().optional()
 });
 export type LocalRetrievalEntry = z.infer<typeof localRetrievalEntrySchema>;

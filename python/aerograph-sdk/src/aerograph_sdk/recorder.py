@@ -31,7 +31,7 @@ from typing import Any, Optional, Union
 
 import httpx
 
-from aerograph_sdk.context import get_current_branch_id
+from aerograph_sdk.context import get_current_branch_id, next_run_seq
 from aerograph_sdk.contracts.generated import (
     CheckpointEvent,
     ErrorEvent,
@@ -207,6 +207,8 @@ class FlightRecorder:
         branch_id = get_current_branch_id()
         if branch_id and branch_id != "root" and "branchId" not in data:
             data["branchId"] = branch_id
+        if "runSeq" not in data:
+            data["runSeq"] = next_run_seq()
 
         return data
 

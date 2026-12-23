@@ -2,6 +2,7 @@ import { sortTraceEventsDeterministic, type TraceEvent, type TraceAnalysis } fro
 import { detectRepeatedSequences } from "./repeatedSequence";
 import { detectRecursiveTools } from "./recursiveTool";
 import { detectHandoffCycles } from "./handoffCycle";
+import { analyzeToolIntegrity } from "./toolIntegrity";
 
 /**
  * Classifies an error event into standard agent failure modes with root-cause identification.
@@ -121,6 +122,7 @@ export function analyzeTrace(events: readonly TraceEvent[]): TraceAnalysis {
 
   // Stats
   const actorIds = new Set(sorted.map((e) => e.actor.id));
+  const toolIntegrity = analyzeToolIntegrity(sorted);
 
   return {
     loops: allWarnings,
@@ -128,6 +130,7 @@ export function analyzeTrace(events: readonly TraceEvent[]): TraceAnalysis {
     stats: {
       eventCount: sorted.length,
       actorCount: actorIds.size
-    }
+    },
+    toolIntegrity
   };
 }

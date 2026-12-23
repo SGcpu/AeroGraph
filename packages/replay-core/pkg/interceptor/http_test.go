@@ -832,4 +832,422 @@ func TestForceLiveOnForkedSpan_EvenOnCoincidentalMatch(t *testing.T) {
 	}
 }
 
+func TestStickyLiveLatch_PostForkIdenticalBodyAndExactFinalSteps(t *testing.T) {
+	// Parent cassette has 3 steps:
+	// 0: pre-fork step (should replay from cache)
+	// 1: fork target step (should execute live with override)
+	// 2: post-fork summarizer step with fixed body (MUST bypass parent cache via sticky latch!)
+	preBody := `{"messages":[{"role":"user","content":"pre-fork step"}]}`
+	forkBody := `{"messages":[{"role":"user","content":"fork target prompt"}]}`
+	summarizerBody := `{"messages":[{"role":"user","content":"summarize final result"}]}`
+
+	run := &core.Run{
+		RunID: "sticky-latch-001",
+		Steps: []core.Step{
+			{
+				Type: core.StepTypeHTTP,
+				Request: &core.HTTPRequest{
+					Method: "POST",
+					URL:    "https://api.openai.com/v1/chat/completions",
+					Body:   []byte(preBody),
+				},
+				Response: &core.HTTPResponse{
+					Status:           "200 OK",
+					StatusCode:       200,
+					Body:             []byte(`{"reply":"pre-cached"}`),
+					CorrelatedSpanId: "sp_pre",
+					BranchId:         "root",
+					LocalSeq:         0,
+				},
+			},
+			{
+				Type: core.StepTypeHTTP,
+				Request: &core.HTTPRequest{
+					Method: "POST",
+					URL:    "https://api.openai.com/v1/chat/completions",
+					Body:   []byte(forkBody),
+				},
+				Response: &core.HTTPResponse{
+					Status:           "200 OK",
+					StatusCode:       200,
+					Body:             []byte(`{"reply":"parent-fork-stale"}`),
+					CorrelatedSpanId: "sp_fork",
+					BranchId:         "root",
+					LocalSeq:         1,
+				},
+			},
+			{
+				Type: core.StepTypeHTTP,
+				Request: &core.HTTPRequest{
+					Method: "POST",
+					URL:    "https://api.openai.com/v1/chat/completions",
+					Body:   []byte(summarizerBody),
+				},
+				Response: &core.HTTPResponse{
+					Status:           "200 OK",
+					StatusCode:       200,
+					Body:             []byte(`{"reply":"parent-summary-stale"}`),
+					CorrelatedSpanId: "sp_sum",
+					BranchId:         "root",
+					LocalSeq:         2,
+				},
+			},
+		},
+	}
+
+	liveCalls := 0
+	repInter := interceptor.NewHTTPInterceptor(interceptor.ModeReplay, nil, run)
+	repInter.Fallback = true
+	repInter.OverrideConfig = &interceptor.OverrideConfig{
+		ForkFromSpanId:     "sp_fork",
+		OriginalPromptText: "fork target prompt",
+		PromptText:         "fork edited prompt",
+	}
+	repInter.Transport = &mockRoundTripper{
+		roundTripFunc: func(r *http.Request) (*http.Response, error) {
+			liveCalls++
+			return &http.Response{
+				StatusCode: 200,
+				Status:     "200 OK",
+				Body:       io.NopCloser(bytes.NewBufferString(fmt.Sprintf(`{"reply":"live-%d"}`, liveCalls))),
+				Header:     make(http.Header),
+			}, nil
+		},
+	}
+
+	// 1. Pre-fork step -> cache hit
+	r0, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(preBody))
+	r0.Header.Set("X-AeroGraph-Span-Id", "sp_pre")
+	r0.Header.Set("X-AeroGraph-Branch-Id", "root")
+	r0.Header.Set("X-AeroGraph-Local-Seq", "0")
+	resp0, err := repInter.RoundTrip(r0)
+	if err != nil {
+		t.Fatalf("pre-fork request failed: %v", err)
+	}
+	b0, _ := io.ReadAll(resp0.Body)
+	resp0.Body.Close()
+	if string(b0) != `{"reply":"pre-cached"}` {
+		t.Fatalf("Expected pre-cached response, got %s", string(b0))
+	}
+
+	// 2. Fork target step -> executes live and arms sticky latch
+	r1, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(forkBody))
+	r1.Header.Set("X-AeroGraph-Span-Id", "sp_fork")
+	r1.Header.Set("X-AeroGraph-Branch-Id", "root")
+	r1.Header.Set("X-AeroGraph-Local-Seq", "1")
+	resp1, err := repInter.RoundTrip(r1)
+	if err != nil {
+		t.Fatalf("fork request failed: %v", err)
+	}
+	b1, _ := io.ReadAll(resp1.Body)
+	resp1.Body.Close()
+	if string(b1) != `{"reply":"live-1"}` {
+		t.Fatalf("Expected live-1 response, got %s", string(b1))
+	}
+
+	// 3. Subsequent post-fork step with IDENTICAL body to parent step 2 -> MUST execute live!
+	r2, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(summarizerBody))
+	r2.Header.Set("X-AeroGraph-Span-Id", "sp_sum")
+	r2.Header.Set("X-AeroGraph-Branch-Id", "root")
+	r2.Header.Set("X-AeroGraph-Local-Seq", "2")
+	resp2, err := repInter.RoundTrip(r2)
+	if err != nil {
+		t.Fatalf("post-fork identical-body request failed: %v", err)
+	}
+	b2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if string(b2) != `{"reply":"live-2"}` {
+		t.Fatalf("Sticky live latch failed: expected live-2, got stale cached %s", string(b2))
+	}
+
+	if repInter.NetworkCallCount != 2 {
+		t.Fatalf("Expected 2 live network calls, got %d", repInter.NetworkCallCount)
+	}
+
+	// FinalizeReplaySteps must contain ONLY [pre-cached, live-1, live-2] (exact count 3, zero stale parent steps!)
+	finalSteps := repInter.FinalizeReplaySteps()
+	if len(finalSteps) != 3 {
+		t.Fatalf("Expected exactly 3 finalized steps (no stale parent steps), got %d", len(finalSteps))
+	}
+	if string(finalSteps[0].Response.Body) != `{"reply":"pre-cached"}` {
+		t.Fatalf("Unexpected finalSteps[0]: %s", string(finalSteps[0].Response.Body))
+	}
+	if string(finalSteps[1].Response.Body) != `{"reply":"live-1"}` {
+		t.Fatalf("Unexpected finalSteps[1]: %s", string(finalSteps[1].Response.Body))
+	}
+	if string(finalSteps[2].Response.Body) != `{"reply":"live-2"}` {
+		t.Fatalf("Unexpected finalSteps[2]: %s", string(finalSteps[2].Response.Body))
+	}
+}
+
+func TestStickyLiveLatch_ParallelSiblingBranchStaysCached(t *testing.T) {
+	run := &core.Run{
+		RunID: "sticky-parallel-001",
+		Steps: []core.Step{
+			{
+				Type: core.StepTypeHTTP,
+				Request: &core.HTTPRequest{
+					Method: "POST",
+					URL:    "https://api.openai.com/v1/chat/completions",
+					Body:   []byte(`{"q":"branch-a"}`),
+				},
+				Response: &core.HTTPResponse{
+					Status:           "200 OK",
+					StatusCode:       200,
+					Body:             []byte(`{"reply":"branch-a-cached"}`),
+					CorrelatedSpanId: "sp_a",
+					BranchId:         "root.a",
+					LocalSeq:         0,
+				},
+			},
+			{
+				Type: core.StepTypeHTTP,
+				Request: &core.HTTPRequest{
+					Method: "POST",
+					URL:    "https://api.openai.com/v1/chat/completions",
+					Body:   []byte(`{"q":"branch-b-0"}`),
+				},
+				Response: &core.HTTPResponse{
+					Status:           "200 OK",
+					StatusCode:       200,
+					Body:             []byte(`{"reply":"branch-b-0-stale"}`),
+					CorrelatedSpanId: "sp_b0",
+					BranchId:         "root.b",
+					LocalSeq:         0,
+				},
+			},
+			{
+				Type: core.StepTypeHTTP,
+				Request: &core.HTTPRequest{
+					Method: "POST",
+					URL:    "https://api.openai.com/v1/chat/completions",
+					Body:   []byte(`{"q":"branch-b-1"}`),
+				},
+				Response: &core.HTTPResponse{
+					Status:           "200 OK",
+					StatusCode:       200,
+					Body:             []byte(`{"reply":"branch-b-1-stale"}`),
+					CorrelatedSpanId: "sp_b1",
+					BranchId:         "root.b",
+					LocalSeq:         1,
+				},
+			},
+		},
+	}
+
+	repInter := interceptor.NewHTTPInterceptor(interceptor.ModeReplay, nil, run)
+	repInter.Fallback = true
+	repInter.OverrideConfig = &interceptor.OverrideConfig{
+		ForkFromSpanId: "sp_b0",
+	}
+	repInter.Transport = &mockRoundTripper{
+		roundTripFunc: func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: 200,
+				Status:     "200 OK",
+				Body:       io.NopCloser(bytes.NewBufferString(`{"reply":"branch-b-live"}`)),
+				Header:     make(http.Header),
+			}, nil
+		},
+	}
+
+	// 1. Fork on branch root.b
+	rb0, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(`{"q":"branch-b-0"}`))
+	rb0.Header.Set("X-AeroGraph-Span-Id", "sp_b0")
+	rb0.Header.Set("X-AeroGraph-Branch-Id", "root.b")
+	rb0.Header.Set("X-AeroGraph-Local-Seq", "0")
+	respB0, err := repInter.RoundTrip(rb0)
+	if err != nil {
+		t.Fatalf("branch-b-0 failed: %v", err)
+	}
+	bodyB0, _ := io.ReadAll(respB0.Body)
+	respB0.Body.Close()
+	if string(bodyB0) != `{"reply":"branch-b-live"}` {
+		t.Fatalf("Expected branch-b-0 live, got %s", string(bodyB0))
+	}
+
+	// 2. Sibling branch root.a MUST still hit cache!
+	ra, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(`{"q":"branch-a"}`))
+	ra.Header.Set("X-AeroGraph-Span-Id", "sp_a")
+	ra.Header.Set("X-AeroGraph-Branch-Id", "root.a")
+	ra.Header.Set("X-AeroGraph-Local-Seq", "0")
+	respA, err := repInter.RoundTrip(ra)
+	if err != nil {
+		t.Fatalf("sibling branch-a failed: %v", err)
+	}
+	bodyA, _ := io.ReadAll(respA.Body)
+	respA.Body.Close()
+	if string(bodyA) != `{"reply":"branch-a-cached"}` {
+		t.Fatalf("Expected sibling branch-a to hit cache, got %s", string(bodyA))
+	}
+
+	// 3. Subsequent step on diverged branch root.b (identical body to stale step 2) MUST go live!
+	rb1, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(`{"q":"branch-b-1"}`))
+	rb1.Header.Set("X-AeroGraph-Span-Id", "sp_b1")
+	rb1.Header.Set("X-AeroGraph-Branch-Id", "root.b")
+	rb1.Header.Set("X-AeroGraph-Local-Seq", "1")
+	respB1, err := repInter.RoundTrip(rb1)
+	if err != nil {
+		t.Fatalf("branch-b-1 failed: %v", err)
+	}
+	bodyB1, _ := io.ReadAll(respB1.Body)
+	respB1.Body.Close()
+	if string(bodyB1) != `{"reply":"branch-b-live"}` {
+		t.Fatalf("Expected branch-b-1 to bypass cache via sticky branch latch, got %s", string(bodyB1))
+	}
+
+	finalSteps := repInter.FinalizeReplaySteps()
+	if len(finalSteps) != 3 {
+		t.Fatalf("Expected 3 finalized steps (1 cached sibling + 2 live forked), got %d", len(finalSteps))
+	}
+}
+
+func TestTransientRetryTagging_AndSkipTransientErrors(t *testing.T) {
+	// 1. Verify recording tags 429, 502, 503, 529 as transientRetry: true and 200/400 as false.
+	statuses := []struct {
+		code          int
+		wantTransient bool
+	}{
+		{429, true},
+		{502, true},
+		{503, true},
+		{529, true},
+		{400, false},
+		{200, false},
+	}
+
+	callIdx := 0
+	recRun := &core.Run{RunID: "transient-rec-001", Steps: []core.Step{}}
+	recInter := interceptor.NewHTTPInterceptor(interceptor.ModeRecord, nil, recRun)
+	recInter.Transport = &mockRoundTripper{
+		roundTripFunc: func(r *http.Request) (*http.Response, error) {
+			code := statuses[callIdx].code
+			callIdx++
+			return &http.Response{
+				StatusCode: code,
+				Status:     fmt.Sprintf("%d Test", code),
+				Body:       io.NopCloser(bytes.NewBufferString(fmt.Sprintf(`{"code":%d}`, code))),
+				Header:     make(http.Header),
+			}, nil
+		},
+	}
+
+	for _, s := range statuses {
+		req, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(`{"q":"retry"}`))
+		resp, err := recInter.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("record %d failed: %v", s.code, err)
+		}
+		resp.Body.Close()
+	}
+
+	for i, s := range statuses {
+		got := recRun.Steps[i].Response.TransientRetry
+		if got != s.wantTransient {
+			t.Fatalf("status %d: expected TransientRetry=%v, got %v", s.code, s.wantTransient, got)
+		}
+	}
+
+	// 2. Verify SkipTransientErrors=false (default) returns recorded 429 first.
+	replayDefault := interceptor.NewHTTPInterceptor(interceptor.ModeReplay, nil, recRun)
+	req1, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(`{"q":"retry"}`))
+	resp1, err := replayDefault.RoundTrip(req1)
+	if err != nil {
+		t.Fatalf("default replay failed: %v", err)
+	}
+	resp1.Body.Close()
+	if resp1.StatusCode != 429 {
+		t.Fatalf("default replay expected 429, got %d", resp1.StatusCode)
+	}
+
+	// 3. Verify SkipTransientErrors=true skips 429/502/503/529 and returns 400 (first non-transient step).
+	replaySkip := interceptor.NewHTTPInterceptor(interceptor.ModeReplay, nil, recRun)
+	replaySkip.SkipTransientErrors = true
+	req2, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(`{"q":"retry"}`))
+	resp2, err := replaySkip.RoundTrip(req2)
+	if err != nil {
+		t.Fatalf("skip-transient replay failed: %v", err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != 400 {
+		t.Fatalf("skip-transient replay expected first non-transient status 400, got %d", resp2.StatusCode)
+	}
+
+	// Next call returns 200.
+	req3, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(`{"q":"retry"}`))
+	resp3, err := replaySkip.RoundTrip(req3)
+	if err != nil {
+		t.Fatalf("skip-transient second call failed: %v", err)
+	}
+	resp3.Body.Close()
+	if resp3.StatusCode != 200 {
+		t.Fatalf("skip-transient second call expected 200, got %d", resp3.StatusCode)
+	}
+}
+
+func TestToolSchemaHash_AndDriftWarningOnReplay(t *testing.T) {
+	bodyV1 := `{"model":"gpt-4o","tools":[{"type":"function","function":{"name":"search","parameters":{"type":"object","properties":{"query":{"type":"string"}}}}}],"messages":[{"role":"user","content":"find docs"}]}`
+	bodyV2 := `{"model":"gpt-4o","tools":[{"type":"function","function":{"name":"search","parameters":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}}}}}],"messages":[{"role":"user","content":"find docs"}]}`
+
+	h1 := interceptor.ToolSchemaHash([]byte(bodyV1))
+	h2 := interceptor.ToolSchemaHash([]byte(bodyV2))
+	if h1 == "" || h2 == "" {
+		t.Fatalf("expected non-empty tool schema hashes, got h1=%q h2=%q", h1, h2)
+	}
+	if h1 == h2 {
+		t.Fatalf("expected different hashes when tools[] schema changes")
+	}
+
+	// Record with bodyV1
+	recRun := &core.Run{RunID: "drift-001", Steps: []core.Step{}}
+	recInter := interceptor.NewHTTPInterceptor(interceptor.ModeRecord, nil, recRun)
+	recInter.Transport = &mockRoundTripper{
+		roundTripFunc: func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: 200,
+				Status:     "200 OK",
+				Body:       io.NopCloser(bytes.NewBufferString(`{"ok":true}`)),
+				Header:     make(http.Header),
+			}, nil
+		},
+	}
+	reqRec, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(bodyV1))
+	respRec, err := recInter.RoundTrip(reqRec)
+	if err != nil {
+		t.Fatalf("record failed: %v", err)
+	}
+	respRec.Body.Close()
+
+	if recRun.Steps[0].Request.ToolsSchemaHash != h1 {
+		t.Fatalf("expected ToolsSchemaHash=%s on recorded step, got %s", h1, recRun.Steps[0].Request.ToolsSchemaHash)
+	}
+
+	// Replay step where structural branchId+localSeq matches but tools[] changed (bodyV2)
+	recRun.Steps[0].Response.BranchId = "root"
+	recRun.Steps[0].Response.LocalSeq = 0
+	// Force drift check by matching content key while having a different recorded ToolsSchemaHash
+	recRun.Steps[0].Request.ToolsSchemaHash = h2
+
+	repInter := interceptor.NewHTTPInterceptor(interceptor.ModeReplay, nil, recRun)
+	reqRep, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBufferString(bodyV1))
+	reqRep.Header.Set("X-AeroGraph-Branch-Id", "root")
+	reqRep.Header.Set("X-AeroGraph-Local-Seq", "0")
+	respRep, err := repInter.RoundTrip(reqRep)
+	if err != nil {
+		t.Fatalf("replay failed: %v", err)
+	}
+	respRep.Body.Close()
+
+	logJSON := string(repInter.WriteAnnotationLog())
+	if !strings.Contains(logJSON, `"toolSchemaDrift":true`) {
+		t.Fatalf("expected toolSchemaDrift:true in annotation log, got: %s", logJSON)
+	}
+	if !strings.Contains(logJSON, h2) || !strings.Contains(logJSON, h1) {
+		t.Fatalf("expected recorded/current tool schema hashes in annotation log, got: %s", logJSON)
+	}
+}
+
+
+
+
 

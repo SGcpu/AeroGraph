@@ -24,6 +24,7 @@ import (
 var fallback bool
 var summary bool
 var realtimePlayback bool
+var skipTransientErrors bool
 
 var replayCmd = &cobra.Command{
 	Use:   "replay <run-id> <command> [args...]",
@@ -78,6 +79,7 @@ No CA key material persists after the process ends (FR-037).`,
 		httpInterceptor := interceptor.NewHTTPInterceptor(interceptor.ModeReplay, s, run)
 		httpInterceptor.Fallback = fallback
 		httpInterceptor.RealtimePlayback = realtimePlayback
+		httpInterceptor.SkipTransientErrors = skipTransientErrors
 
 		// Apply live-hosts from --live-hosts flag (must_execute patterns)
 		if liveHostsStr, _ := cmd.Flags().GetString("live-hosts"); liveHostsStr != "" {
@@ -180,12 +182,17 @@ No CA key material persists after the process ends (FR-037).`,
 		}
 
 		// If live network steps occurred during replay (override, must_execute, or fallback),
-		// export the complete updated run to .aerograph/cassettes/<runID>.json so the fork
-		// has its own complete, zero-cost-replayable cassette.
+		// persist ONLY [replayed pre-fork steps] + [new live post-fork steps] so the fork
+		// cassette never retains stale unexecuted parent post-fork steps.
 		if httpInterceptor.NetworkCallCount > 0 {
-			finalRun, loadErr := s.LoadRun(runID)
-			if loadErr != nil {
-				finalRun = run
+			finalSteps := httpInterceptor.FinalizeReplaySteps()
+			finalRun := &core.Run{
+				RunID:           run.RunID,
+				OriginalCommand: run.OriginalCommand,
+				Steps:           finalSteps,
+			}
+			if saveErr := s.SaveRun(finalRun); saveErr != nil {
+				fmt.Fprintf(os.Stderr, "\033[33m[REPLAY] Warning: failed to persist finalized fork run: %v\033[0m\n", saveErr)
 			}
 			cassetteDir := filepath.Join(".aerograph", "cassettes")
 			if mkErr := os.MkdirAll(cassetteDir, 0755); mkErr == nil {
@@ -222,6 +229,7 @@ func init() {
 	replayCmd.Flags().BoolVarP(&fallback, "fallback", "f", false, "Hit real network if recorded request is not found")
 	replayCmd.Flags().BoolVarP(&summary, "summary", "s", false, "Show concise summary of replay results")
 	replayCmd.Flags().BoolVar(&realtimePlayback, "realtime-playback", false, "Reconstruct recorded inter-chunk timing during streaming replay")
+	replayCmd.Flags().BoolVar(&skipTransientErrors, "skip-transient-errors", false, "Skip recorded transient HTTP errors (429/502/503/529) when a retry step follows")
 	replayCmd.Flags().String("live-hosts", "", "Comma-separated host glob patterns to always forward live (must_execute)")
 	replayCmd.Flags().String("annotation-log", "", "Path to write per-request annotation log (JSON array)")
 	replayCmd.Flags().String("override-file", "", "Path to JSON file containing prompt/span overrides")

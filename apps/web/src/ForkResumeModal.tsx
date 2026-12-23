@@ -31,6 +31,8 @@ export function ForkResumeModal({
   const [showConfigEditor, setShowConfigEditor] = useState(false);
   const [executionMode, setExecutionMode] = useState<"fork" | "record">("fork");
   const [manualOnly, setManualOnly] = useState(false);
+  const [skipTransientErrors, setSkipTransientErrors] = useState(false);
+  const [fastForwardSleeps, setFastForwardSleeps] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
@@ -126,7 +128,9 @@ export function ForkResumeModal({
           virtualEnv: runtimeMeta?.virtualEnv ?? undefined,
           executablePath: runtimeMeta?.executablePath ?? undefined,
           mode: executionMode,
-          inboundOverrides
+          inboundOverrides,
+          skipTransientErrors: executionMode === "fork" ? skipTransientErrors : undefined,
+          fastForwardSleeps: executionMode === "fork" ? fastForwardSleeps : undefined
         });
         setChildTraceId(res.childTraceId);
         setActiveRunId(res.runId);
@@ -457,6 +461,30 @@ export function ForkResumeModal({
                 </div>
               )}
             </div>
+
+            {executionMode === "fork" && !manualOnly && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "8px 10px", background: "rgba(15, 23, 42, 0.55)", border: "1px solid #334155", borderRadius: "6px" }}>
+                <div style={{ fontSize: "10px", fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  Replay Determinism Options (v0.5.4)
+                </div>
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "#cbd5e1", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={skipTransientErrors}
+                    onChange={(e) => setSkipTransientErrors(e.target.checked)}
+                  />
+                  <span>Skip transient HTTP errors (429 / 502 / 503 / 529) when a retry follows</span>
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "#cbd5e1", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={fastForwardSleeps}
+                    onChange={(e) => setFastForwardSleeps(e.target.checked)}
+                  />
+                  <span>Fast-forward sleep backoffs to 0ms during replay</span>
+                </label>
+              </div>
+            )}
 
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <input

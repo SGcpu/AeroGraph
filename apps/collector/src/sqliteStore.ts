@@ -54,6 +54,10 @@ export type ReplayAnnotationInput = {
   matchedPattern?: string | null;
   effectiveClass?: string | null;
   payloadText?: string | null;
+  toolSchemaDrift?: boolean | null;
+  recordedToolsHash?: string | null;
+  currentToolsHash?: string | null;
+  transientRetry?: boolean | null;
 };
 
 export type ForkTraceInput = {
@@ -93,7 +97,19 @@ export class SqliteTraceStore {
     const usageInputTokens: number | null = e.payload?.usage?.inputTokens ?? null;
     const usageOutputTokens: number | null = e.payload?.usage?.outputTokens ?? null;
     const usageTotalTokens: number | null = e.payload?.usage?.totalTokens ?? null;
-    const usageCachedTokens: number | null = e.payload?.usage?.cachedTokens ?? null;
+    const usageCachedTokens: number | null =
+      e.payload?.usage?.cachedInputTokens ??
+      e.payload?.usage?.cachedTokens ??
+      e.payload?.usage?.cached_tokens ??
+      e.payload?.usage?.cache_read_input_tokens ??
+      e.payload?.usage?.prompt_tokens_details?.cached_tokens ??
+      null;
+    const usageReasoningTokens: number | null =
+      e.payload?.usage?.reasoningTokens ??
+      e.payload?.usage?.reasoning_tokens ??
+      e.payload?.usage?.thinking_tokens ??
+      e.payload?.usage?.completion_tokens_details?.reasoning_tokens ??
+      null;
     const durationMs: number | null = e.durationMs ?? null;
     const projectId: string | null = e.projectId ?? null;
     const environment: string | null = e.environment ?? null;
@@ -103,10 +119,10 @@ export class SqliteTraceStore {
       INSERT INTO events (
         trace_id, span_id, parent_span_id, occurred_at, kind, event_data,
         model_name, model_provider, model_version,
-        usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cached_tokens,
+        usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cached_tokens, usage_reasoning_tokens,
         duration_ms, project_id, environment, tags_json
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
@@ -123,6 +139,7 @@ export class SqliteTraceStore {
       usageOutputTokens,
       usageTotalTokens,
       usageCachedTokens,
+      usageReasoningTokens,
       durationMs,
       projectId,
       environment,
@@ -647,17 +664,25 @@ export class SqliteTraceStore {
         SUM(usage_input_tokens)  AS totalInputTokens,
         SUM(usage_output_tokens) AS totalOutputTokens,
         SUM(usage_total_tokens)  AS totalTokens,
+        SUM(usage_cached_tokens) AS promptCacheHitTokens,
+        SUM(usage_reasoning_tokens) AS totalReasoningTokens,
         SUM(duration_ms)         AS totalDurationMs,
         GROUP_CONCAT(DISTINCT model_name) AS modelNames
       FROM events
       WHERE trace_id = ?
     `).get(traceId) as any;
 
-    // Query routing decisions from event_data
+    // Query routing decisions & tool-schema drift warnings from event_data
     const events = this.db.prepare("SELECT event_data FROM events WHERE trace_id = ?").all(traceId) as any[];
     let cacheHits = 0;
     let liveCalls = 0;
     let unclassifiedWarnings = 0;
+    const schemaDriftWarnings: Array<{
+      requestKey?: string;
+      recordedHash?: string;
+      currentHash?: string;
+      message: string;
+    }> = [];
 
     for (const r of events) {
       try {
@@ -666,6 +691,14 @@ export class SqliteTraceStore {
         else if (d.decision === "must_execute" || d.decision === "live_fork" || d.decision === "live_record") liveCalls++;
         if (d.matchedPattern === null && d.decision === "must_execute") {
           unclassifiedWarnings++;
+        }
+        if (d.toolSchemaDrift) {
+          schemaDriftWarnings.push({
+            ...(d.requestKey ? { requestKey: d.requestKey } : {}),
+            ...(d.recordedToolsHash ? { recordedHash: d.recordedToolsHash } : {}),
+            ...(d.currentToolsHash ? { currentHash: d.currentToolsHash } : {}),
+            message: `Tool schema changed since recording (${String(d.recordedToolsHash || "").slice(0, 8)} → ${String(d.currentToolsHash || "").slice(0, 8)})`
+          });
         }
       } catch {
         // ignore
@@ -688,6 +721,11 @@ export class SqliteTraceStore {
         cacheHits,
         liveCalls,
         unclassifiedWarnings
+      },
+      toolIntegrity: {
+        orphanedToolCalls: result.toolIntegrity?.orphanedToolCalls ?? [],
+        malformedToolArgs: result.toolIntegrity?.malformedToolArgs ?? [],
+        ...(schemaDriftWarnings.length > 0 ? { schemaDriftWarnings } : {})
       }
     };
 
@@ -717,6 +755,8 @@ export class SqliteTraceStore {
         SUM(usage_input_tokens)  AS totalInputTokens,
         SUM(usage_output_tokens) AS totalOutputTokens,
         SUM(usage_total_tokens)  AS totalTokens,
+        SUM(usage_cached_tokens) AS promptCacheHitTokens,
+        SUM(usage_reasoning_tokens) AS totalReasoningTokens,
         SUM(duration_ms)         AS totalDurationMs
       FROM events
       WHERE trace_id = ?
@@ -758,6 +798,7 @@ export class SqliteTraceStore {
         SUM(usage_input_tokens)  AS inputTokens,
         SUM(usage_output_tokens) AS outputTokens,
         SUM(usage_total_tokens)  AS totalTokens,
+        SUM(usage_reasoning_tokens) AS reasoningTokens,
         SUM(CASE WHEN replay_source = 'cache' THEN usage_total_tokens ELSE 0 END) AS explicitCachedTokens,
         SUM(CASE WHEN replay_source = 'live' THEN usage_total_tokens ELSE 0 END) AS explicitLiveTokens
       FROM events
@@ -797,6 +838,7 @@ export class SqliteTraceStore {
         ...(r.inputTokens != null ? { inputTokens: r.inputTokens } : {}),
         ...(r.outputTokens != null ? { outputTokens: r.outputTokens } : {}),
         ...(r.totalTokens != null ? { totalTokens: r.totalTokens } : {}),
+        ...(r.reasoningTokens != null ? { reasoningTokens: r.reasoningTokens } : {}),
         cachedTokens: mCached,
         liveTokens: mLive
       };
@@ -900,6 +942,13 @@ export class SqliteTraceStore {
       }
     }
 
+    const promptCacheHitTokens: number | null = summary.promptCacheHitTokens ?? null;
+    const promptCacheHitRate: number | null =
+      promptCacheHitTokens != null && summary.totalInputTokens != null && summary.totalInputTokens > 0
+        ? Math.min(100, Math.round((promptCacheHitTokens / summary.totalInputTokens) * 1000) / 10)
+        : null;
+    const totalReasoningTokens: number | null = summary.totalReasoningTokens ?? null;
+
     return validateTraceStats({
       traceId,
       traceStartedAt: summary.traceStartedAt ?? null,
@@ -917,6 +966,9 @@ export class SqliteTraceStore {
       cachedOutputTokens,
       cachedTotalTokens,
       savingsPercentage,
+      promptCacheHitTokens,
+      promptCacheHitRate,
+      totalReasoningTokens,
       totalDurationMs: summary.totalDurationMs ?? null,
       rootSpanDurationMs: rootSpanRow?.duration_ms ?? null,
       modelBreakdown
@@ -1139,6 +1191,10 @@ export class SqliteTraceStore {
     if (annotation.decision !== undefined) event.decision = annotation.decision;
     if (annotation.matchedPattern !== undefined) event.matchedPattern = annotation.matchedPattern;
     if (annotation.effectiveClass !== undefined) event.effectiveClass = annotation.effectiveClass;
+    if (annotation.toolSchemaDrift !== undefined) event.toolSchemaDrift = annotation.toolSchemaDrift;
+    if (annotation.recordedToolsHash !== undefined) event.recordedToolsHash = annotation.recordedToolsHash;
+    if (annotation.currentToolsHash !== undefined) event.currentToolsHash = annotation.currentToolsHash;
+    if (annotation.transientRetry !== undefined) event.transientRetry = annotation.transientRetry;
     if (annotation.payloadText !== undefined && annotation.payloadText !== null) {
       if (!event.payload) event.payload = {};
       event.payload.text = annotation.payloadText;

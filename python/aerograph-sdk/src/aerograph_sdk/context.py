@@ -16,6 +16,22 @@ _current_span_id: ContextVar[Optional[str]] = ContextVar("aerograph_span_id", de
 _current_branch_id: ContextVar[str] = ContextVar("aerograph_branch_id", default="root")
 _seq_lock = threading.Lock()
 _branch_seq_counters: dict[str, int] = {}
+_run_seq_counter: int = 0
+
+
+def next_run_seq() -> int:
+    """Return and increment the monotonic per-run logical clock (1, 2, 3, ...)."""
+    global _run_seq_counter
+    with _seq_lock:
+        _run_seq_counter += 1
+        return _run_seq_counter
+
+
+def reset_run_seq_counter() -> None:
+    """Reset the per-run logical clock counter (primarily for tests)."""
+    global _run_seq_counter
+    with _seq_lock:
+        _run_seq_counter = 0
 
 
 def get_current_span_id() -> Optional[str]:
