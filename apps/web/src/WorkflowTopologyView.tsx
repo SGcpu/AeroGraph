@@ -7,7 +7,6 @@ import ReactFlow, {
   type NodeTypes,
   type Node
 } from "reactflow";
-import "reactflow/dist/style.css";
 import type { TraceEvent } from "@aerograph/contracts";
 import {
   buildTopologyGraph,
@@ -33,7 +32,6 @@ function AutoFitOnViewChange({ keyProp }: { keyProp: string }) {
   const { fitView } = useReactFlow();
   useEffect(() => {
     const timer = setTimeout(() => {
-      // Constrain fitView so nodes NEVER shrink to unreadable dots
       fitView({ padding: 0.18, minZoom: 0.75, maxZoom: 1.05 });
     }, 60);
     return () => clearTimeout(timer);
@@ -63,11 +61,8 @@ export function WorkflowTopologyView({
   const [selectedStateKey, setSelectedStateKey] = useState<string | null>(null);
   const [focusedStateKey, setFocusedStateKey] = useState<string | null>(null);
   const [selectedIterationIndex, setSelectedIterationIndex] = useState<number>(0);
-
-  // Trajectory step index
   const [currentStepIndex, setCurrentStepIndex] = useState<number>(0);
 
-  // Compute graph based on viewType and orientation
   const { nodes: rawNodes, edges, summary } = useMemo(() => {
     if (viewType === "path") {
       return buildTrajectoryPathGraph(events, selectedStateKey, 4);
@@ -75,7 +70,6 @@ export function WorkflowTopologyView({
     return buildTopologyGraph(events, selectedStateKey, focusedStateKey, graphOrientation);
   }, [events, viewType, selectedStateKey, focusedStateKey, graphOrientation]);
 
-  // Apply node kind / error filtering
   const nodes = useMemo(() => {
     if (activeFilter === "all") return rawNodes;
     return rawNodes.map((n) => {
@@ -95,14 +89,12 @@ export function WorkflowTopologyView({
     });
   }, [rawNodes, activeFilter]);
 
-  // Selected node data for iteration drill-down
   const selectedNode = useMemo(() => {
     if (!selectedStateKey) return null;
     const found = nodes.find((n) => n.id === selectedStateKey || n.data.id === selectedStateKey);
     return found?.data ?? null;
   }, [nodes, selectedStateKey]);
 
-  // Auto-select latest iteration when a new node is selected
   useEffect(() => {
     if (selectedNode && selectedNode.iterations && selectedNode.iterations.length > 0) {
       const latestIndex = selectedNode.iterations.length - 1;
@@ -113,7 +105,6 @@ export function WorkflowTopologyView({
     }
   }, [selectedNode?.id]);
 
-  // Handle Trajectory Step Navigation
   const handleStepJump = useCallback((index: number) => {
     if (index >= 0 && index < nodes.length) {
       setCurrentStepIndex(index);
@@ -127,7 +118,6 @@ export function WorkflowTopologyView({
     }
   }, [nodes, onSelectSpanId]);
 
-  // Escape key clears selection and focus
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -148,28 +138,30 @@ export function WorkflowTopologyView({
           alignItems: "center",
           justifyContent: "center",
           height: "100%",
-          gap: 14,
-          color: "var(--text-muted, #94a3b8)"
+          gap: 12,
+          color: "var(--text-muted)",
+          background: "var(--bg-canvas)"
         }}
       >
         <div
           style={{
-            width: 52,
-            height: 52,
-            borderRadius: "14px",
-            background: "rgba(56, 189, 248, 0.12)",
+            width: 44,
+            height: 44,
+            borderRadius: "10px",
+            background: "var(--bg-surface)",
+            border: "1px solid var(--border-hairline)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            color: "#38bdf8"
+            color: "var(--text-secondary)"
           }}
         >
-          <CompassIcon size={26} color="#38bdf8" />
+          <CompassIcon size={22} color="currentColor" />
         </div>
-        <div style={{ fontSize: "16px", fontWeight: 700, color: "#f8fafc" }}>
+        <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--text-primary)" }}>
           No Workflow Topology Available
         </div>
-        <div style={{ fontSize: "13px", maxWidth: 360, textAlign: "center", lineHeight: 1.5, color: "#94a3b8" }}>
+        <div style={{ fontSize: "12px", maxWidth: 340, textAlign: "center", lineHeight: 1.5, color: "var(--text-secondary)" }}>
           This trace does not contain enough events to construct a topology graph or trajectory storyboard.
         </div>
       </div>
@@ -177,195 +169,116 @@ export function WorkflowTopologyView({
   }
 
   return (
-    <div style={{ position: "relative", width: "100%", height: "100%" }}>
-      {/* Top Controls Toolbar: Docked at top-left to NEVER overlap center replay/fork banners */}
+    <div style={{ position: "relative", width: "100%", height: "100%", background: "var(--bg-canvas)" }}>
+      {/* Top Controls Toolbar */}
       <div
         style={{
           position: "absolute",
           top: 14,
           left: 16,
           zIndex: 25,
-          background: isDark ? "rgba(15, 23, 42, 0.94)" : "rgba(255, 255, 255, 0.96)",
-          backdropFilter: "blur(14px)",
-          border: isDark ? "1px solid rgba(255, 255, 255, 0.16)" : "1px solid rgba(0, 0, 0, 0.14)",
-          borderRadius: 10,
-          padding: "6px 12px",
+          background: "var(--bg-panel)",
+          border: "1px solid var(--border-hairline)",
+          borderRadius: 8,
+          padding: "6px 10px",
           display: "flex",
           alignItems: "center",
-          gap: 12,
+          gap: 10,
           fontSize: 12,
-          color: isDark ? "#f8fafc" : "#1e293b",
-          boxShadow: isDark
-            ? "0 8px 24px rgba(0, 0, 0, 0.55)"
-            : "0 6px 18px rgba(0, 0, 0, 0.1)"
+          color: "var(--text-primary)",
+          boxShadow: "var(--shadow-sm)"
         }}
       >
-        {/* Title */}
-        <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 800 }}>
-          <CompassIcon size={15} color="#38bdf8" />
-          <span style={{ letterSpacing: "-0.01em" }}>Workflow Topology</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
+          <CompassIcon size={14} color="var(--text-secondary)" />
+          <span>Topology</span>
         </div>
 
-        <div style={{ height: 16, width: 1, background: "var(--border-subtle, rgba(255,255,255,0.18))" }} />
+        <div style={{ height: 14, width: 1, background: "var(--border-hairline)" }} />
 
-        {/* View Mode Toggle (State Graph vs Trajectory Path) */}
-        <div
-          style={{
-            display: "flex",
-            background: isDark ? "rgba(0,0,0,0.35)" : "rgba(0,0,0,0.06)",
-            borderRadius: 6,
-            padding: 2,
-            gap: 2
-          }}
-        >
+        {/* View Mode Toggle */}
+        <div className="nav-segmented">
           <button
+            type="button"
             onClick={() => {
               setViewType("graph");
               setSelectedStateKey(null);
             }}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 5,
-              border: "none",
-              background: viewType === "graph" ? (isDark ? "#1e293b" : "#ffffff") : "transparent",
-              color: viewType === "graph" ? "#38bdf8" : "#94a3b8",
-              padding: "4px 9px",
-              borderRadius: 5,
-              fontSize: "11px",
-              fontWeight: 700,
-              cursor: "pointer",
-              boxShadow: viewType === "graph" ? "0 1px 4px rgba(0,0,0,0.3)" : "none",
-              transition: "all 0.15s ease"
-            }}
+            className={`nav-tab ${viewType === "graph" ? "active" : ""}`}
+            style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, padding: "3px 8px" }}
             title="State Machine DAG with aggregated loops"
           >
-            <NetworkIcon size={12} color={viewType === "graph" ? "#38bdf8" : "currentColor"} />
+            <NetworkIcon size={11} color="currentColor" />
             <span>State Graph</span>
           </button>
 
           <button
+            type="button"
             onClick={() => {
               setViewType("path");
               setSelectedStateKey(null);
             }}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 5,
-              border: "none",
-              background: viewType === "path" ? (isDark ? "#1e293b" : "#ffffff") : "transparent",
-              color: viewType === "path" ? "#38bdf8" : "#94a3b8",
-              padding: "4px 9px",
-              borderRadius: 5,
-              fontSize: "11px",
-              fontWeight: 700,
-              cursor: "pointer",
-              boxShadow: viewType === "path" ? "0 1px 4px rgba(0,0,0,0.3)" : "none",
-              transition: "all 0.15s ease"
-            }}
+            className={`nav-tab ${viewType === "path" ? "active" : ""}`}
+            style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, padding: "3px 8px" }}
             title="Storyboard multi-column trajectory steps"
           >
-            <PathIcon size={12} color={viewType === "path" ? "#38bdf8" : "currentColor"} />
+            <PathIcon size={11} color="currentColor" />
             <span>Trajectory Path</span>
           </button>
         </div>
 
-        {/* Orientation Toggle (Only in State Graph) */}
+        {/* Orientation Toggle */}
         {viewType === "graph" && (
-          <div
-            style={{
-              display: "flex",
-              background: isDark ? "rgba(0,0,0,0.35)" : "rgba(0,0,0,0.06)",
-              borderRadius: 6,
-              padding: 2,
-              gap: 2
-            }}
-          >
-            <button
-              onClick={() => setGraphOrientation("LR")}
-              style={{
-                border: "none",
-                background: graphOrientation === "LR" ? (isDark ? "#1e293b" : "#ffffff") : "transparent",
-                color: graphOrientation === "LR" ? "#38bdf8" : "#94a3b8",
-                padding: "3px 7px",
-                borderRadius: 4,
-                fontSize: "10px",
-                fontWeight: 700,
-                cursor: "pointer"
-              }}
-              title="Horizontal landscape layout (recommended for widescreen)"
-            >
-              LR
-            </button>
-            <button
-              onClick={() => setGraphOrientation("TB")}
-              style={{
-                border: "none",
-                background: graphOrientation === "TB" ? (isDark ? "#1e293b" : "#ffffff") : "transparent",
-                color: graphOrientation === "TB" ? "#38bdf8" : "#94a3b8",
-                padding: "3px 7px",
-                borderRadius: 4,
-                fontSize: "10px",
-                fontWeight: 700,
-                cursor: "pointer"
-              }}
-              title="Vertical column layout"
-            >
-              TB
-            </button>
+          <div className="nav-segmented">
+            {(["LR", "TB"] as const).map((dir) => (
+              <button
+                key={dir}
+                type="button"
+                onClick={() => setGraphOrientation(dir)}
+                className={`nav-tab ${graphOrientation === dir ? "active" : ""}`}
+                style={{ fontSize: 10, padding: "2px 7px", fontFamily: "var(--font-mono)" }}
+              >
+                {dir}
+              </button>
+            ))}
           </div>
         )}
 
-        <div style={{ height: 16, width: 1, background: "var(--border-subtle, rgba(255,255,255,0.18))" }} />
+        <div style={{ height: 14, width: 1, background: "var(--border-hairline)" }} />
 
         {/* Node Filters */}
         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
           {(["all", "errors", "agent", "tool"] as FilterKind[]).map((f) => (
             <button
               key={f}
+              type="button"
               onClick={() => setActiveFilter(f)}
-              style={{
-                border: activeFilter === f ? "1px solid rgba(56, 189, 248, 0.4)" : "1px solid transparent",
-                background: activeFilter === f ? "rgba(56, 189, 248, 0.15)" : "transparent",
-                color: activeFilter === f ? "#38bdf8" : "#94a3b8",
-                padding: "2px 7px",
-                borderRadius: 4,
-                fontSize: "10px",
-                fontWeight: 700,
-                cursor: "pointer",
-                textTransform: "capitalize"
-              }}
+              className={`quick-filter-pill ${activeFilter === f ? "active" : ""}`}
+              style={{ textTransform: "capitalize" }}
             >
               {f === "errors" ? "Failures" : f}
             </button>
           ))}
         </div>
 
-        <div style={{ height: 16, width: 1, background: "var(--border-subtle, rgba(255,255,255,0.18))" }} />
+        <div style={{ height: 14, width: 1, background: "var(--border-hairline)" }} />
 
         {/* Metrics Counters */}
-        <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: "11px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: "11px", fontVariantNumeric: "tabular-nums" }}>
           <div>
-            <span style={{ color: "#94a3b8" }}>States: </span>
-            <span style={{ fontWeight: 700, fontFamily: "var(--font-mono, monospace)" }}>
-              {summary.totalStates}
-            </span>
+            <span style={{ color: "var(--text-muted)" }}>States: </span>
+            <span style={{ fontWeight: 600, fontFamily: "var(--font-mono)" }}>{summary.totalStates}</span>
           </div>
 
           <div>
-            <span style={{ color: "#94a3b8" }}>Transitions: </span>
-            <span style={{ fontWeight: 700, fontFamily: "var(--font-mono, monospace)" }}>
-              {summary.totalTransitions}
-            </span>
+            <span style={{ color: "var(--text-muted)" }}>Transitions: </span>
+            <span style={{ fontWeight: 600, fontFamily: "var(--font-mono)" }}>{summary.totalTransitions}</span>
           </div>
 
           {summary.totalLoops > 0 && viewType === "graph" && (
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <LoopIcon size={11} color="#c084fc" />
-              <span style={{ color: "#c084fc", fontWeight: 700 }}>
-                {summary.totalLoops} cycles
-              </span>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--signal-fork)" }}>
+              <LoopIcon size={11} color="currentColor" />
+              <span style={{ fontWeight: 600, fontFamily: "var(--font-mono)" }}>{summary.totalLoops} cycles</span>
             </div>
           )}
 
@@ -375,46 +288,34 @@ export function WorkflowTopologyView({
                 display: "flex",
                 alignItems: "center",
                 gap: 4,
-                color: "#f87171",
-                background: "rgba(239, 68, 68, 0.18)",
-                padding: "2px 7px",
+                color: "var(--signal-error)",
+                background: "rgba(239, 68, 68, 0.1)",
+                border: "1px solid rgba(239, 68, 68, 0.3)",
+                padding: "1px 6px",
                 borderRadius: 4,
-                fontWeight: 700,
+                fontWeight: 600,
                 fontSize: "10px"
               }}
             >
-              <AlertTriangleIcon size={11} color="#f87171" />
+              <AlertTriangleIcon size={10} color="currentColor" />
               <span>Failures</span>
             </div>
           )}
 
-          {/* Clear Focus / Reset Selection Button */}
           {(selectedStateKey || focusedStateKey) && (
             <>
-              <div style={{ height: 16, width: 1, background: "var(--border-subtle, rgba(255,255,255,0.18))" }} />
+              <div style={{ height: 14, width: 1, background: "var(--border-hairline)" }} />
               <button
+                type="button"
+                className="btn"
                 onClick={() => {
                   setSelectedStateKey(null);
                   setFocusedStateKey(null);
                 }}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 4,
-                  border: "1px solid rgba(239, 68, 68, 0.35)",
-                  background: "rgba(239, 68, 68, 0.12)",
-                  color: "#fca5a5",
-                  padding: "3px 8px",
-                  borderRadius: 5,
-                  fontSize: "10.5px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                  transition: "all 0.15s ease"
-                }}
+                style={{ fontSize: "10.5px", padding: "2px 7px" }}
                 title="Clear selection and reset node focus (Esc)"
               >
-                <span>✕</span>
-                <span>Reset Focus</span>
+                ✕ Reset Focus
               </button>
             </>
           )}
@@ -428,7 +329,6 @@ export function WorkflowTopologyView({
         nodeTypes={nodeTypes}
         onNodeClick={(_, node: Node<TopologyNodeData>) => {
           if (selectedStateKey === node.id) {
-            // Re-clicking the selected node toggles selection and focus off!
             setSelectedStateKey(null);
             setFocusedStateKey(null);
           } else {
@@ -441,7 +341,6 @@ export function WorkflowTopologyView({
           }
         }}
         onPaneClick={() => {
-          // Clicking empty canvas resets both selection and dimmed focus
           setSelectedStateKey(null);
           setFocusedStateKey(null);
         }}
@@ -453,15 +352,15 @@ export function WorkflowTopologyView({
       >
         <AutoFitOnViewChange keyProp={`${traceId}-${viewType}-${graphOrientation}`} />
         <Background
-          color={isDark ? "#334155" : "#cbd5e1"}
+          color={isDark ? "#1C1C1E" : "#E4E4E7"}
           variant={BackgroundVariant.Dots}
-          gap={24}
+          gap={20}
           size={1}
         />
         <Controls showInteractive={false} />
       </ReactFlow>
 
-      {/* Trajectory Step Scrubber Bar (Only in Path View) */}
+      {/* Trajectory Step Scrubber Bar */}
       {viewType === "path" && nodes.length > 1 && (
         <div
           style={{
@@ -470,50 +369,42 @@ export function WorkflowTopologyView({
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 30,
-            background: isDark ? "rgba(15, 23, 42, 0.94)" : "rgba(255, 255, 255, 0.96)",
-            backdropFilter: "blur(14px)",
-            border: "1px solid rgba(56, 189, 248, 0.35)",
-            borderRadius: 10,
-            padding: "8px 16px",
+            background: "var(--bg-panel)",
+            border: "1px solid var(--border-strong)",
+            borderRadius: 8,
+            padding: "7px 14px",
             display: "flex",
             alignItems: "center",
-            gap: 12,
-            boxShadow: "0 8px 28px rgba(0, 0, 0, 0.5)"
+            gap: 10,
+            boxShadow: "var(--shadow-md)"
           }}
         >
           <button
+            type="button"
+            className="btn"
             onClick={() => handleStepJump(currentStepIndex - 1)}
             disabled={currentStepIndex <= 0}
-            style={{
-              border: "1px solid rgba(255, 255, 255, 0.14)",
-              background: currentStepIndex <= 0 ? "transparent" : "rgba(255, 255, 255, 0.08)",
-              color: currentStepIndex <= 0 ? "#64748b" : "#f8fafc",
-              padding: "4px 10px",
-              borderRadius: 5,
-              fontSize: "11px",
-              fontWeight: 700,
-              cursor: currentStepIndex <= 0 ? "not-allowed" : "pointer"
-            }}
+            style={{ fontSize: 11, padding: "3px 9px" }}
           >
-            ◀ Prev Step
+            ◀ Prev
           </button>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ fontSize: "11px", color: "#94a3b8" }}>Step</span>
-            <span style={{ fontSize: "13px", fontWeight: 800, color: "#38bdf8", fontFamily: "var(--font-mono)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, fontVariantNumeric: "tabular-nums" }}>
+            <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>Step</span>
+            <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--signal-fork)", fontFamily: "var(--font-mono)" }}>
               {currentStepIndex + 1}
             </span>
-            <span style={{ fontSize: "11px", color: "#94a3b8" }}>of {nodes.length}</span>
+            <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>/ {nodes.length}</span>
             {nodes[currentStepIndex] && (
               <span
                 style={{
                   fontSize: "11px",
-                  fontWeight: 700,
-                  color: "#f8fafc",
-                  background: "rgba(56, 189, 248, 0.12)",
+                  fontWeight: 600,
+                  color: "var(--text-primary)",
+                  background: "var(--bg-surface)",
                   padding: "2px 8px",
                   borderRadius: 4,
-                  border: "1px solid rgba(56, 189, 248, 0.25)"
+                  border: "1px solid var(--border-hairline)"
                 }}
               >
                 {nodes[currentStepIndex].data.label}
@@ -522,25 +413,18 @@ export function WorkflowTopologyView({
           </div>
 
           <button
+            type="button"
+            className="btn"
             onClick={() => handleStepJump(currentStepIndex + 1)}
             disabled={currentStepIndex >= nodes.length - 1}
-            style={{
-              border: "1px solid rgba(255, 255, 255, 0.14)",
-              background: currentStepIndex >= nodes.length - 1 ? "transparent" : "rgba(255, 255, 255, 0.08)",
-              color: currentStepIndex >= nodes.length - 1 ? "#64748b" : "#f8fafc",
-              padding: "4px 10px",
-              borderRadius: 5,
-              fontSize: "11px",
-              fontWeight: 700,
-              cursor: currentStepIndex >= nodes.length - 1 ? "not-allowed" : "pointer"
-            }}
+            style={{ fontSize: 11, padding: "3px 9px" }}
           >
-            Next Step ▶
+            Next ▶
           </button>
         </div>
       )}
 
-      {/* Iteration Drilldown Drawer (Arize "Debug Loops" Feature in State Graph) */}
+      {/* Iteration Drilldown Drawer */}
       {viewType === "graph" && selectedNode && selectedNode.iterations && selectedNode.iterations.length > 1 && (
         <div
           style={{
@@ -549,25 +433,24 @@ export function WorkflowTopologyView({
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 30,
-            background: isDark ? "rgba(15, 23, 42, 0.95)" : "rgba(255, 255, 255, 0.96)",
-            backdropFilter: "blur(14px)",
-            border: "1px solid rgba(168, 85, 247, 0.35)",
-            borderRadius: 10,
-            padding: "8px 14px",
+            background: "var(--bg-panel)",
+            border: "1px solid var(--border-strong)",
+            borderRadius: 8,
+            padding: "8px 12px",
             display: "flex",
             alignItems: "center",
-            gap: 12,
-            boxShadow: "0 8px 28px rgba(0, 0, 0, 0.5)",
+            gap: 10,
+            boxShadow: "var(--shadow-md)",
             maxWidth: "90%",
             overflowX: "auto"
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            <LoopIcon size={13} color="#c084fc" />
-            <span style={{ fontSize: "11px", fontWeight: 700, color: "#c084fc" }}>
+            <LoopIcon size={12} color="var(--signal-fork)" />
+            <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-primary)" }}>
               {selectedNode.label}
             </span>
-            <span style={{ fontSize: "11px", color: "var(--text-muted, #94a3b8)" }}>
+            <span style={{ fontSize: "11px", color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
               ({selectedNode.iterations.length} runs):
             </span>
           </div>
@@ -580,6 +463,7 @@ export function WorkflowTopologyView({
               return (
                 <button
                   key={iter.spanId}
+                  type="button"
                   onClick={() => {
                     setSelectedIterationIndex(idx);
                     if (onSelectSpanId) onSelectSpanId(iter.spanId);
@@ -589,41 +473,39 @@ export function WorkflowTopologyView({
                     alignItems: "center",
                     gap: 5,
                     border: isCurrent
-                      ? "1.5px solid #38bdf8"
+                      ? "1px solid var(--signal-fork)"
                       : hasErr
                       ? "1px solid rgba(239, 68, 68, 0.4)"
-                      : "1px solid var(--border-subtle, rgba(255,255,255,0.12))",
+                      : "1px solid var(--border-hairline)",
                     background: isCurrent
-                      ? "rgba(56, 189, 248, 0.15)"
+                      ? "rgba(245, 158, 11, 0.12)"
                       : hasErr
-                      ? "rgba(239, 68, 68, 0.1)"
-                      : isDark
-                      ? "rgba(30, 41, 59, 0.6)"
-                      : "rgba(241, 245, 249, 0.8)",
+                      ? "rgba(239, 68, 68, 0.08)"
+                      : "var(--bg-surface)",
                     color: isCurrent
-                      ? "#38bdf8"
+                      ? "var(--signal-fork)"
                       : hasErr
-                      ? "#f87171"
-                      : "var(--text-primary, #f8fafc)",
+                      ? "var(--signal-error)"
+                      : "var(--text-primary)",
                     padding: "3px 8px",
-                    borderRadius: 6,
+                    borderRadius: 5,
                     fontSize: "10px",
                     fontWeight: 600,
-                    fontFamily: "var(--font-mono, monospace)",
+                    fontFamily: "var(--font-mono)",
+                    fontVariantNumeric: "tabular-nums",
                     cursor: "pointer",
-                    whiteSpace: "nowrap",
-                    transition: "all 0.15s ease"
+                    whiteSpace: "nowrap"
                   }}
                   title={`Jump to run #${idx + 1} (${iter.durationMs}ms)`}
                 >
                   {hasErr ? (
-                    <AlertTriangleIcon size={10} color="#f87171" />
+                    <AlertTriangleIcon size={10} color="var(--signal-error)" />
                   ) : (
-                    <CheckIcon size={10} color="#4ade80" />
+                    <CheckIcon size={10} color="var(--signal-cached)" />
                   )}
                   <span>Run #{idx + 1}</span>
                   {iter.durationMs > 0 && (
-                    <span style={{ color: "var(--text-muted, #64748b)", fontSize: "9px" }}>
+                    <span style={{ color: "var(--text-muted)", fontSize: "9px" }}>
                       {iter.durationMs}ms
                     </span>
                   )}
@@ -631,17 +513,6 @@ export function WorkflowTopologyView({
               );
             })}
           </div>
-
-          <span
-            style={{
-              fontSize: "10px",
-              color: "var(--text-muted, #64748b)",
-              whiteSpace: "nowrap",
-              flexShrink: 0
-            }}
-          >
-            Click any run to inspect payload
-          </span>
         </div>
       )}
     </div>

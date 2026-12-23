@@ -50,16 +50,18 @@ export function RunStatusBadge({ api, runId, onCompleted }: RunStatusBadgeProps)
         style={{
           display: "inline-flex",
           alignItems: "center",
-          gap: "4px",
+          gap: "5px",
           padding: "2px 8px",
-          borderRadius: "12px",
-          fontSize: "12px",
-          backgroundColor: "#fee2e2",
-          color: "#991b1b"
+          borderRadius: "999px",
+          fontSize: "11px",
+          fontFamily: "var(--font-mono)",
+          backgroundColor: "var(--bg-surface)",
+          border: "1px solid rgba(239, 68, 68, 0.4)",
+          color: "var(--signal-error)"
         }}
         title={error}
       >
-        ⚠️ Error polling run
+        Error polling run
       </span>
     );
   }
@@ -70,48 +72,56 @@ export function RunStatusBadge({ api, runId, onCompleted }: RunStatusBadgeProps)
         style={{
           display: "inline-flex",
           alignItems: "center",
-          gap: "4px",
+          gap: "5px",
           padding: "2px 8px",
-          borderRadius: "12px",
-          fontSize: "12px",
-          backgroundColor: "#f3f4f6",
-          color: "#4b5563"
+          borderRadius: "999px",
+          fontSize: "11px",
+          fontFamily: "var(--font-mono)",
+          backgroundColor: "var(--bg-surface)",
+          border: "1px solid var(--border-hairline)",
+          color: "var(--text-secondary)"
         }}
       >
-        ⏳ Initializing...
+        Initializing...
       </span>
     );
   }
 
-  const statusColors: Record<RunStatus, { bg: string; text: string; icon: string }> = {
-    pending: { bg: "#fef3c7", text: "#92400e", icon: "⏳" },
-    running: { bg: "#dbeafe", text: "#1e40af", icon: "⚙️" },
-    completed: { bg: "#dcfce7", text: "#166534", icon: "✓" },
-    failed: { bg: "#fee2e2", text: "#991b1b", icon: "✗" },
-    crashed: { bg: "#fee2e2", text: "#7f1d1d", icon: "💥" }
+  const statusConfig: Record<RunStatus, { color: string; border: string; icon: string }> = {
+    pending: { color: "var(--signal-fork)", border: "rgba(245, 158, 11, 0.35)", icon: "•" },
+    running: { color: "var(--signal-fork)", border: "rgba(245, 158, 11, 0.45)", icon: "●" },
+    completed: { color: "var(--signal-cached)", border: "rgba(16, 185, 129, 0.35)", icon: "✓" },
+    failed: { color: "var(--signal-error)", border: "rgba(239, 68, 68, 0.4)", icon: "✕" },
+    crashed: { color: "var(--signal-error)", border: "rgba(239, 68, 68, 0.4)", icon: "✕" }
   };
 
-  const styleConfig = statusColors[run.status] || { bg: "#f3f4f6", text: "#374151", icon: "•" };
+  const cfg = statusConfig[run.status] || {
+    color: "var(--text-secondary)",
+    border: "var(--border-hairline)",
+    icon: "•"
+  };
 
   return (
     <span
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: "6px",
-        padding: "2px 10px",
-        borderRadius: "12px",
-        fontSize: "12px",
+        gap: "5px",
+        padding: "2px 9px",
+        borderRadius: "999px",
+        fontSize: "11px",
+        fontFamily: "var(--font-mono)",
         fontWeight: 500,
-        backgroundColor: styleConfig.bg,
-        color: styleConfig.text
+        backgroundColor: "var(--bg-surface)",
+        border: `1px solid ${cfg.border}`,
+        color: cfg.color
       }}
       title={run.errorMessage || `Mode: ${run.mode}, Run: ${run.runId}`}
     >
-      <span>{styleConfig.icon}</span>
+      <span>{cfg.icon}</span>
       <span style={{ textTransform: "capitalize" }}>{run.status}</span>
       {run.status === "running" && (
-        <span style={{ fontSize: "10px", opacity: 0.8 }}>(live)</span>
+        <span style={{ fontSize: "10px", opacity: 0.85 }}>(live)</span>
       )}
     </span>
   );

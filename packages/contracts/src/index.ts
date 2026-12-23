@@ -184,7 +184,8 @@ export const responsePayloadSchema = z.object({
   text: z.string(),
   streamingTelemetry: streamingTelemetrySchema.optional(),
   model: telemetryModelInfoSchema.optional(),
-  usage: telemetryUsageSchema.optional()
+  usage: telemetryUsageSchema.optional(),
+  finishReason: z.string().optional()
 });
 
 export const responseEventSchema = baseEventSchema.extend({
@@ -318,6 +319,17 @@ export const traceSchema = z.object({
 
 export type Trace = z.infer<typeof traceSchema>;
 
+export const traceSummarySchema = z.object({
+  errorCount: z.number().int().nonnegative().optional(),
+  loopCount: z.number().int().nonnegative().optional(),
+  totalTokens: z.number().int().nonnegative().optional(),
+  cachedTokens: z.number().int().nonnegative().optional(),
+  totalDurationMs: z.number().int().nonnegative().optional(),
+  wallClockMs: z.number().int().nonnegative().optional(),
+  primaryModel: z.string().optional()
+});
+export type TraceSummary = z.infer<typeof traceSummarySchema>;
+
 export const traceMetaSchema = z.object({
   traceId: z.string().min(1),
   createdAt: z.string().datetime(),
@@ -340,7 +352,8 @@ export const traceMetaSchema = z.object({
       cassetteRunId: z.string().nullable().optional(),
       sourceTraceId: z.string().nullable().optional()
     })
-    .optional()
+    .optional(),
+  summary: traceSummarySchema.optional()
 });
 export type TraceMeta = z.infer<typeof traceMetaSchema>;
 

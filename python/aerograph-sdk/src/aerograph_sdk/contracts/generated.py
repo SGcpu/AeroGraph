@@ -99,6 +99,7 @@ class ResponsePayload(BaseModel):
     streamingTelemetry: StreamingTelemetry | None = None
     model: TelemetryModelInfo | None = None
     usage: TelemetryUsage | None = None
+    finishReason: str | None = None
 
 
 class ToolCallPayload(BaseModel):
@@ -560,6 +561,16 @@ class ReplayRun(BaseModel):
     sourceTraceId: str | None = None
 
 
+class Summary(BaseModel):
+    errorCount: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    loopCount: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    totalTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    cachedTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    totalDurationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    wallClockMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    primaryModel: str | None = None
+
+
 class TraceMeta(BaseModel):
     traceId: Annotated[str, Field(min_length=1)]
     createdAt: AwareDatetime
@@ -571,6 +582,7 @@ class TraceMeta(BaseModel):
     environment: Annotated[str | None, Field(min_length=1)] = None
     isDeleted: bool | None = None
     replayRun: ReplayRun | None = None
+    summary: Summary | None = None
 
 
 class TraceListResponse(BaseModel):

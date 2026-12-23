@@ -1,11 +1,8 @@
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import ReactFlow, {
   Background,
   BackgroundVariant,
   Controls,
-  MarkerType,
-  Handle,
-  Position,
   useReactFlow,
   type NodeTypes,
   type Node,
@@ -41,12 +38,22 @@ import { JsonView } from "./JsonView";
 import { ConfigDiffStrip } from "./ConfigDiffStrip";
 import { ForkCompareModal } from "./ForkCompareModal";
 import { TraceAnalyticsPanel } from "./TraceAnalyticsPanel";
+import { TraceNode } from "./TraceNode";
+import { WaterfallView } from "./WaterfallView";
 import { GlobalFilterBar } from "./GlobalFilterBar";
 import { ProjectLineageView } from "./ProjectLineageView";
 import { WorkflowTopologyView } from "./WorkflowTopologyView";
 import { ReplayControlPanel } from "./ReplayControlPanel";
 import { ForkResumeModal } from "./ForkResumeModal";
 import { ProjectConfigModal } from "./ProjectConfigModal";
+import {
+  fmtDuration,
+  fmtDurationCompact,
+  fmtClockTime,
+  getSpanFinishReason,
+  isTruncatedFinishReason,
+} from "./utils";
+import { estimateQuickSavedUsd, formatUsd } from "./pricing";
 import {
   SettingsIcon,
   SunIcon,
@@ -62,7 +69,7 @@ export function generateAlias(id: string, prefix = "ID") {
   return `${prefix}-${id.replace(/[-_]/g, "").slice(-5).toUpperCase()}`;
 }
 
-// ─── Kind icons + colors ───────────────────────────────────────────────────────
+// ─── Kind labels ───────────────────────────────────────────────────────────────
 const KIND_META: Record<string, { label: string }> = {
   prompt: { label: "Prompt" },
   response: { label: "Response" },
@@ -74,361 +81,8 @@ const KIND_META: Record<string, { label: string }> = {
   state_snapshot: { label: "State" },
   retriever: { label: "Retriever" },
   checkpoint: { label: "Checkpoint" },
+  human_input: { label: "Human Input" },
 };
-
-// ─── LangGraph node kind classifiers ──────────────────────────────────────────
-function getLangGraphKind(event: TraceEvent): string | null {
-  if (event.kind !== "note") return null;
-  return (event as any).payload?.kind ?? null;
-}
-
-const LG_KIND_META: Record<string, { icon: string; label: string; color: string; border: string; glow: string }> = {
-  langgraph_node: {
-    icon: "◈",
-    label: "Graph Node",
-    color: "rgba(20,184,166,0.08)",
-    border: "rgba(20,184,166,0.5)",
-    glow: "0 0 14px rgba(20,184,166,0.18)",
-  },
-  langgraph_internal: {
-    icon: "⬡",
-    label: "Internal",
-    color: "rgba(100,116,139,0.06)",
-    border: "rgba(100,116,139,0.25)",
-    glow: "none",
-  },
-  langchain_chain: {
-    icon: "⛓",
-    label: "Chain",
-    color: "rgba(99,130,255,0.05)",
-    border: "rgba(99,130,255,0.18)",
-    glow: "none",
-  },
-};
-
-// ─── Custom Node Component ─────────────────────────────────────────────────────
-function TraceNode({
-  data,
-}: {
-  data: {
-    event: TraceEvent;
-    selected?: boolean;
-    orphanedToolCall?: boolean;
-    malformedToolArgs?: boolean;
-  };
-}) {
-  const { event, orphanedToolCall, malformedToolArgs } = data;
-  const meta = KIND_META[event.kind] ?? { label: event.kind };
-  const isError = event.status === "error";
-  const lgKind = getLangGraphKind(event);
-  const lgMeta = lgKind ? LG_KIND_META[lgKind] : null;
-
-  // Pull a short preview text from the payload
-  let preview = "";
-  const p = (event as any).payload;
-  if (p?.text) preview = String(p.text).slice(0, 60);
-  else if (p?.message) preview = String(p.message).slice(0, 60);
-  else if (p?.event) preview = String(p.event).slice(0, 60);
-
-  // For LangGraph nodes use the node name as the primary label
-  const nodeTitle = lgKind === "langgraph_node" ? (p?.node ?? event.title) : event.title;
-  const step = lgKind === "langgraph_node" ? p?.step : null;
-  const triggers: string[] = lgKind === "langgraph_node" && Array.isArray(p?.triggers) ? p.triggers : [];
-
-  const bg = isError
-    ? "rgba(239,68,68,0.06)"
-    : lgMeta
-    ? lgMeta.color
-    : "rgba(17,24,53,0.95)";
-
-  const borderColor = isError
-    ? "rgba(239,68,68,0.5)"
-    : lgMeta
-    ? lgMeta.border
-    : "rgba(99,130,255,0.18)";
-
-  const shadow = isError
-    ? "0 0 12px rgba(239,68,68,0.15)"
-    : lgMeta
-    ? lgMeta.glow
-    : "0 4px 16px rgba(0,0,0,0.35)";
-
-  return (
-    <div
-      style={{
-        background: bg,
-        border: `1.5px solid ${borderColor}`,
-        borderRadius: 10,
-        padding: "10px 14px",
-        minWidth: 190,
-        maxWidth: 240,
-        cursor: "pointer",
-        fontFamily: "'Inter', sans-serif",
-        boxShadow: shadow,
-      }}
-    >
-      <Handle
-        type="target"
-        position={Position.Top}
-        style={{
-          background: lgKind === "langgraph_node" ? "rgba(20,184,166,0.85)" : "rgba(129,140,248,0.85)",
-          border: "none",
-          width: 6,
-          height: 6,
-        }}
-      />
-      <Handle
-        type="source"
-        position={Position.Bottom}
-        style={{
-          background: lgKind === "langgraph_node" ? "rgba(20,184,166,0.85)" : "rgba(129,140,248,0.85)",
-          border: "none",
-          width: 6,
-          height: 6,
-        }}
-      />
-
-      {/* Kind badge row */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          marginBottom: lgKind === "langgraph_node" ? 4 : 6,
-        }}
-      >
-        <span style={{ fontSize: lgKind === "langgraph_node" ? 15 : 13, display: "inline-flex", alignItems: "center" }}>
-          {lgMeta ? lgMeta.icon : <EventKindIcon kind={event.kind} size={13} />}
-        </span>
-        <span
-          className={`kind-badge kind-${event.kind}`}
-          style={{
-            fontSize: 9,
-            ...(lgKind === "langgraph_node"
-              ? { background: "rgba(20,184,166,0.15)", color: "rgb(20,184,166)", borderColor: "rgba(20,184,166,0.3)" }
-              : lgKind === "langgraph_internal"
-              ? { background: "rgba(100,116,139,0.15)", color: "rgb(148,163,184)", borderColor: "rgba(100,116,139,0.3)" }
-              : {}),
-          }}
-        >
-          {lgMeta ? lgMeta.label : meta.label}
-        </span>
-        {event.replaySource && (
-          <span
-            style={{
-              fontSize: 8,
-              padding: "1px 5px",
-              borderRadius: 3,
-              fontWeight: 600,
-              fontFamily: "'JetBrains Mono', monospace",
-              background: event.replaySource === "cache" ? "rgba(34,197,94,0.15)" : "rgba(59,130,246,0.15)",
-              color: event.replaySource === "cache" ? "#22c55e" : "#3b82f6",
-              border: `1px solid ${event.replaySource === "cache" ? "rgba(34,197,94,0.3)" : "rgba(59,130,246,0.3)"}`,
-            }}
-          >
-            {event.replaySource === "cache" ? "CACHE" : "LIVE"}
-          </span>
-        )}
-        {(event as any).effectiveClass && (
-          <span
-            style={{
-              fontSize: 8,
-              padding: "1px 5px",
-              borderRadius: 3,
-              fontWeight: 600,
-              fontFamily: "'JetBrains Mono', monospace",
-              background: (event as any).effectiveClass === "must_execute" ? "rgba(239,68,68,0.15)" : "rgba(34,197,94,0.15)",
-              color: (event as any).effectiveClass === "must_execute" ? "#ef4444" : "#22c55e",
-              border: `1px solid ${(event as any).effectiveClass === "must_execute" ? "rgba(239,68,68,0.3)" : "rgba(34,197,94,0.3)"}`,
-            }}
-            title={(event as any).matchedPattern ? `Pattern: ${(event as any).matchedPattern}` : undefined}
-          >
-            {(event as any).effectiveClass === "must_execute" ? "🔴 MUST EXECUTE" : "🟢 REPLAY SAFE"}
-          </span>
-        )}
-        {event.transientRetry && (
-          <span
-            style={{
-              fontSize: 8,
-              padding: "1px 5px",
-              borderRadius: 3,
-              fontWeight: 600,
-              fontFamily: "'JetBrains Mono', monospace",
-              background: "rgba(245,158,11,0.2)",
-              color: "#fbbf24",
-              border: "1px solid rgba(245,158,11,0.4)",
-            }}
-            title="Transient retryable HTTP response (429/502/503/529)"
-          >
-            RETRY
-          </span>
-        )}
-        {event.toolSchemaDrift && (
-          <span
-            style={{
-              fontSize: 8,
-              padding: "1px 5px",
-              borderRadius: 3,
-              fontWeight: 600,
-              fontFamily: "'JetBrains Mono', monospace",
-              background: "rgba(245,158,11,0.2)",
-              color: "#fbbf24",
-              border: "1px solid rgba(245,158,11,0.4)",
-            }}
-            title="Tool schema changed since cassette recording"
-          >
-            DRIFT
-          </span>
-        )}
-        {orphanedToolCall && (
-          <span
-            style={{
-              fontSize: 8,
-              padding: "1px 5px",
-              borderRadius: 3,
-              fontWeight: 600,
-              fontFamily: "'JetBrains Mono', monospace",
-              background: "rgba(239,68,68,0.2)",
-              color: "#f87171",
-              border: "1px solid rgba(239,68,68,0.4)",
-            }}
-            title="Orphaned tool call: no matching tool_result found"
-          >
-            ORPHAN
-          </span>
-        )}
-        {malformedToolArgs && (
-          <span
-            style={{
-              fontSize: 8,
-              padding: "1px 5px",
-              borderRadius: 3,
-              fontWeight: 600,
-              fontFamily: "'JetBrains Mono', monospace",
-              background: "rgba(245,158,11,0.2)",
-              color: "#fde047",
-              border: "1px solid rgba(245,158,11,0.4)",
-            }}
-            title="Malformed JSON tool arguments"
-          >
-            BAD JSON
-          </span>
-        )}
-        {step != null && (
-          <span
-            style={{
-              marginLeft: "auto",
-              fontSize: 8,
-              color: "rgba(20,184,166,0.7)",
-              fontFamily: "'JetBrains Mono', monospace",
-              background: "rgba(20,184,166,0.08)",
-              padding: "1px 5px",
-              borderRadius: 3,
-            }}
-          >
-            step {step}
-          </span>
-        )}
-        {step == null && (
-          <span
-            className={`status-badge status-${event.status}`}
-            style={{ fontSize: 9, marginLeft: "auto" }}
-          >
-            {event.status === "ok" ? "●" : "✕"} {event.status}
-          </span>
-        )}
-      </div>
-
-      {/* Node name (for langgraph_node) or actor */}
-      {lgKind === "langgraph_node" ? (
-        <div
-          style={{
-            fontSize: 12,
-            fontWeight: 600,
-            color: "rgba(20,184,166,0.9)",
-            fontFamily: "'JetBrains Mono', monospace",
-            marginBottom: 4,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {nodeTitle}
-        </div>
-      ) : (
-        <div
-          style={{
-            fontSize: 10,
-            color: "rgba(148,163,184,0.7)",
-            fontFamily: "'JetBrains Mono', monospace",
-            marginBottom: 4,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {(event as any).actor?.name ?? (event as any).actor?.id ?? ""}
-        </div>
-      )}
-
-      {/* Triggers chips for langgraph_node */}
-      {triggers.length > 0 && (
-        <div style={{ display: "flex", gap: 3, flexWrap: "wrap", marginBottom: 4 }}>
-          {triggers.slice(0, 2).map((t: string) => (
-            <span
-              key={t}
-              style={{
-                fontSize: 8,
-                color: "rgba(148,163,184,0.7)",
-                background: "rgba(148,163,184,0.08)",
-                borderRadius: 3,
-                padding: "1px 4px",
-                fontFamily: "'JetBrains Mono', monospace",
-                maxWidth: 90,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              ← {t}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* Preview text for non-langgraph nodes */}
-      {!lgMeta && preview && (
-        <div
-          style={{
-            fontSize: 11,
-            color: "#cbd5e1",
-            lineHeight: 1.45,
-            overflow: "hidden",
-            display: "-webkit-box",
-            WebkitLineClamp: 2,
-            WebkitBoxOrient: "vertical",
-            wordBreak: "break-word",
-          }}
-        >
-          {preview}
-          {preview.length >= 60 ? "…" : ""}
-        </div>
-      )}
-
-      {/* Timestamp */}
-      <div
-        style={{
-          marginTop: 7,
-          fontSize: 9,
-          color: lgKind === "langgraph_node" ? "rgba(20,184,166,0.4)" : "rgba(99,130,255,0.5)",
-          fontFamily: "'JetBrains Mono', monospace",
-        }}
-      >
-        {new Date(event.occurredAt).toLocaleTimeString()}
-      </div>
-    </div>
-  );
-}
 
 const nodeTypes: NodeTypes = { afrNode: TraceNode };
 
@@ -526,15 +180,15 @@ function HumanReadableState({ data }: { data: any }) {
                   
                   return (
                     <div key={i} style={{
-                      padding: "8px 12px",
+                      padding: "8px 10px",
                       borderRadius: "6px",
-                      background: isHuman ? "rgba(59,130,246,0.1)" : isAI ? "rgba(20,184,166,0.1)" : "rgba(100,116,139,0.1)",
-                      border: `1px solid ${isHuman ? "rgba(59,130,246,0.2)" : isAI ? "rgba(20,184,166,0.2)" : "rgba(100,116,139,0.2)"}`,
+                      background: "var(--bg-surface)",
+                      border: "1px solid var(--border-hairline)",
                       fontSize: "12px",
                       lineHeight: "1.5"
                     }}>
-                      <div style={{ fontWeight: 700, marginBottom: "4px", fontSize: "10px", color: isHuman ? "rgb(59,130,246)" : isAI ? "rgb(20,184,166)" : "rgb(148,163,184)", textTransform: "uppercase" }}>{role}</div>
-                      <div style={{ whiteSpace: "pre-wrap", fontFamily: "var(--font-sans)", wordBreak: "break-word" }}>{content}</div>
+                      <div style={{ fontWeight: 600, marginBottom: "4px", fontSize: "10px", fontFamily: "var(--font-mono)", color: isAI ? "var(--signal-fork)" : isHuman ? "var(--text-primary)" : "var(--text-muted)", textTransform: "uppercase" }}>{role}</div>
+                      <div style={{ whiteSpace: "pre-wrap", fontFamily: "var(--font-sans)", wordBreak: "break-word", color: "var(--text-primary)" }}>{content}</div>
                     </div>
                   );
                 })}
@@ -549,8 +203,8 @@ function HumanReadableState({ data }: { data: any }) {
             <div style={{ fontWeight: 600, fontSize: "11px", color: "var(--text-muted)", marginBottom: "4px", textTransform: "uppercase" }}>{key}</div>
             <div style={{ 
               padding: "8px 12px", 
-              background: "rgba(0,0,0,0.2)", 
-              border: "1px solid rgba(255,255,255,0.05)",
+              background: "var(--bg-base)", 
+              border: "1px solid var(--border-subtle)",
               borderRadius: "6px",
               fontSize: "11px",
               fontFamily: "var(--font-mono)",
@@ -566,19 +220,19 @@ function HumanReadableState({ data }: { data: any }) {
   );
 }
 
-function CollapsibleSection({ title, defaultOpen = true, children, titleColor = "var(--text-primary)" }: any) {
+function CollapsibleSection({ title, defaultOpen = true, children, titleColor = "var(--text-muted)" }: any) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   return (
-    <div className="detail-section" style={{ border: "1px solid rgba(255,255,255,0.05)", borderRadius: "6px", overflow: "hidden", marginBottom: "8px" }}>
-      <div 
+    <div className="detail-section" style={{ padding: 0 }}>
+      <div
         onClick={() => setIsOpen(!isOpen)}
-        style={{ display: "flex", alignItems: "center", gap: "6px", padding: "8px 12px", background: "rgba(255,255,255,0.02)", cursor: "pointer", userSelect: "none" }}
+        style={{ display: "flex", alignItems: "center", gap: "6px", padding: "10px 16px", cursor: "pointer", userSelect: "none" }}
       >
-        <div style={{ fontSize: "10px", color: "var(--text-muted)", transition: "transform 0.2s", transform: isOpen ? "rotate(180deg)" : "rotate(0deg)" }}>▼</div>
+        <div style={{ fontSize: "9px", color: "var(--text-muted)", transition: "transform 0.15s", transform: isOpen ? "rotate(180deg)" : "rotate(0deg)" }}>▼</div>
         <div className="detail-section-label" style={{ margin: 0, color: titleColor }}>{title}</div>
       </div>
       {isOpen && (
-        <div style={{ padding: "12px", borderTop: "1px solid rgba(255,255,255,0.05)" }}>
+        <div style={{ padding: "0 16px 14px 16px" }}>
           {children}
         </div>
       )}
@@ -600,19 +254,40 @@ export default function App() {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
   const [traceSearch, setTraceSearch] = useState("");
+  const [traceFilter, setTraceFilter] = useState<"all" | "errors" | "loops" | "forks">("all");
   const [isDark, setIsDark] = useState(true); 
+  const [rightTab, setRightTab] = useState<"inspector" | "analytics">("analytics");
   const [lineageOpen, setLineageOpen] = useState(false);
-  const [analyticsOpen, setAnalyticsOpen] = useState(true);
   const [loopWarningsOpen, setLoopWarningsOpen] = useState(true);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const [filterProjectId, setFilterProjectId] = useState(() => localStorage.getItem("aero_filterProjectId") || "");
   const [filterEnvironment, setFilterEnvironment] = useState("");
   const [stateViewMode, setStateViewMode] = useState<"human" | "raw">("human");
 
   useEffect(() => {
+    if (!headerMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as globalThis.Node)) {
+        setHeaderMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHeaderMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [headerMenuOpen]);
+
+  useEffect(() => {
     if (filterProjectId) localStorage.setItem("aero_filterProjectId", filterProjectId);
     else localStorage.removeItem("aero_filterProjectId");
   }, [filterProjectId]);
-  const [viewMode, setViewMode] = useState<"projects" | "trace" | "topology" | "lineage">("projects");
+  const [viewMode, setViewMode] = useState<"projects" | "trace" | "waterfall" | "topology" | "lineage">("projects");
 
   useEffect(() => {
     if (filterProjectId) setViewMode("trace");
@@ -751,7 +426,14 @@ export default function App() {
   useEffect(() => {
     loadTrace(traceId);
     setSelected(null);
+    setRightTab("analytics");
   }, [traceId]);
+
+  const selectSpan = useCallback((event: TraceEvent) => {
+    setSelected({ event });
+    setRightTab("inspector");
+    setRightSidebarOpen(true);
+  }, []);
 
   // Polling
   useEffect(() => {
@@ -883,19 +565,102 @@ export default function App() {
       <>
         {/* Meta strip */}
         <div className="trace-meta-strip">
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <span className={`kind-badge kind-${e.kind}`} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-              <EventKindIcon kind={e.kind} size={12} />
-              <span>{KIND_META[e.kind]?.label ?? e.kind}</span>
-            </span>
-            <span className={`status-badge status-${e.status}`}>
-              {e.status}
-            </span>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <span className={`kind-badge kind-${e.kind}`} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <EventKindIcon kind={e.kind} size={12} />
+                <span>{KIND_META[e.kind]?.label ?? e.kind}</span>
+              </span>
+              <span className={`status-badge status-${e.status}`}>
+                {e.status}
+              </span>
+            </div>
+            <div className="trace-meta-id">{generateAlias(e.spanId, "Span")}</div>
           </div>
-          <div className="trace-meta-id">{generateAlias(e.spanId, "Span")}</div>
+
+          {e.title && (
+            <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)", fontFamily: "var(--font-sans)" }}>
+              {e.title}
+            </div>
+          )}
+
+          {/* Prominent pinned Fork CTA at top of Inspector */}
+          <button
+            className="btn btn-fork"
+            disabled={forkInProgress}
+            onClick={() => doForkFromSpan(e.spanId)}
+            title={`Fork trace from span ${e.spanId}`}
+          >
+            {forkInProgress ? "Forking…" : e.kind === "prompt" ? "⑂ Fork & Override Prompt" : "⑂ Fork from This Span"}
+          </button>
         </div>
 
         <div className="detail-body">
+          {/* Trace Timing & Tokens (complete span breakdown) */}
+          {(() => {
+            const finishReason = getSpanFinishReason(e);
+            const truncated = isTruncatedFinishReason(finishReason);
+            const inTok = p?.usage?.inputTokens;
+            const outTok = p?.usage?.outputTokens;
+            const totTok = p?.usage?.totalTokens;
+            const cachedTok = p?.usage?.cachedInputTokens ?? p?.usage?.cachedTokens;
+            const reasTok = p?.usage?.reasoningTokens;
+            const durMs = (e as any).durationMs;
+            const hasAny =
+              p?.model?.name ||
+              durMs != null ||
+              inTok != null ||
+              outTok != null ||
+              totTok != null ||
+              cachedTok != null ||
+              reasTok != null ||
+              finishReason != null;
+
+            if (!hasAny) return null;
+
+            return (
+              <CollapsibleSection title="Trace Timing & Tokens">
+                <div className="kv-grid">
+                  <div className="kv-row">
+                    <span className="kv-key">model</span>
+                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)", color: p?.model?.name ? "var(--accent-blue)" : "var(--text-muted)" }}>
+                      {p?.model?.name ? `${p.model.name}${p.model.provider ? ` · ${p.model.provider}` : ""}` : "—"}
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-key">duration</span>
+                    <span className="kv-val">{fmtDuration(durMs)}</span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-key">in / out</span>
+                    <span className="kv-val">
+                      {inTok != null ? inTok.toLocaleString() : "—"} / {outTok != null ? outTok.toLocaleString() : "—"}
+                      {totTok != null ? ` (${totTok.toLocaleString()} total)` : ""}
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-key">cached</span>
+                    <span className="kv-val" style={{ color: cachedTok != null && cachedTok > 0 ? "var(--signal-cached)" : "var(--text-muted)" }}>
+                      {cachedTok != null ? `${Number(cachedTok).toLocaleString()} tok` : "—"}
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-key">reasoning</span>
+                    <span className="kv-val" style={{ color: reasTok != null && reasTok > 0 ? "var(--signal-fork)" : "var(--text-muted)" }}>
+                      {reasTok != null ? `${Number(reasTok).toLocaleString()} tok` : "—"}
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-key">finish reason</span>
+                    <span className="kv-val" style={{ color: truncated ? "var(--amber)" : finishReason ? "var(--text-primary)" : "var(--text-muted)", fontWeight: truncated ? 700 : 400 }}>
+                      {finishReason ?? "—"}
+                    </span>
+                  </div>
+                </div>
+              </CollapsibleSection>
+            );
+          })()}
+
           {/* Metadata */}
           <CollapsibleSection title="Span Info">
             <div className="kv-grid">
@@ -925,7 +690,7 @@ export default function App() {
             </div>
             <details style={{ marginTop: 12, cursor: "pointer" }}>
               <summary style={{ fontSize: 11, color: "var(--text-muted)" }}>Advanced Details (Raw IDs)</summary>
-              <div className="kv-grid" style={{ marginTop: 8, padding: "8px", background: "rgba(0,0,0,0.2)", borderRadius: 4 }}>
+              <div className="kv-grid" style={{ marginTop: 8, padding: "8px", background: "var(--bg-base)", border: "1px solid var(--border-subtle)", borderRadius: 4 }}>
                 <div className="kv-row"><span className="kv-key">trace id</span><span className="kv-val">{e.traceId}</span></div>
                 <div className="kv-row"><span className="kv-key">span id</span><span className="kv-val">{e.spanId}</span></div>
                 <div className="kv-row"><span className="kv-key">parent id</span><span className="kv-val">{e.parentSpanId ?? "— root"}</span></div>
@@ -947,84 +712,21 @@ export default function App() {
             </CollapsibleSection>
           )}
 
-          <div className="divider" />
-
-          {/* Fork from this span */}
-          <div className="detail-section">
-            <div className="detail-section-label">Actions</div>
-            <button
-              className="btn btn-fork"
-              disabled={forkInProgress}
-              onClick={() => doForkFromSpan(e.spanId)}
-              title={`Fork trace from span ${e.spanId}`}
-            >
-              {forkInProgress ? "Forking…" : e.kind === "prompt" ? "⑂ Fork & Override Prompt" : "⑂ Generate Fork ID"}
-            </button>
-          </div>
-
-          <div className="divider" />
-
-          {/* T017: span-level model + usage display */}
-          {(p?.model?.name || p?.usage?.totalTokens != null || (e as any).durationMs != null) && (
-            <CollapsibleSection title="Trace Timing & Tokens">
-              <div className="kv-grid">
-                {p?.model?.name && (
-                  <div className="kv-row">
-                    <span className="kv-key">model</span>
-                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)", color: "var(--accent)" }}>
-                      {p.model.name}{p.model.provider ? ` · ${p.model.provider}` : ""}
-                    </span>
-                  </div>
-                )}
-                {p?.model?.version != null && (
-                  <div className="kv-row">
-                    <span className="kv-key">version</span>
-                    <span className="kv-val">{p.model.version}</span>
-                  </div>
-                )}
-                {p?.usage?.totalTokens != null && (
-                  <div className="kv-row">
-                    <span className="kv-key">tokens total</span>
-                    <span className="kv-val">{p.usage.totalTokens.toLocaleString()}</span>
-                  </div>
-                )}
-                {p?.usage?.inputTokens != null && (
-                  <div className="kv-row">
-                    <span className="kv-key">tokens in</span>
-                    <span className="kv-val">{p.usage.inputTokens.toLocaleString()}</span>
-                  </div>
-                )}
-                {p?.usage?.outputTokens != null && (
-                  <div className="kv-row">
-                    <span className="kv-key">tokens out</span>
-                    <span className="kv-val">{p.usage.outputTokens.toLocaleString()}</span>
-                  </div>
-                )}
-                {(e as any).durationMs != null && (
-                  <div className="kv-row">
-                    <span className="kv-key">duration</span>
-                    <span className="kv-val">{(e as any).durationMs} ms</span>
-                  </div>
-                )}
-              </div>
-            </CollapsibleSection>
-          )}
-
           {/* Per-span Tool-Call Integrity Warning */}
           {(() => {
             const orphan = analysis?.toolIntegrity?.orphanedToolCalls.find((o) => o.spanId === e.spanId);
             const badArg = analysis?.toolIntegrity?.malformedToolArgs.find((m) => m.spanId === e.spanId);
             if (!orphan && !badArg) return null;
             return (
-              <div style={{ marginTop: 10, padding: "8px 10px", borderRadius: 6, background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", fontSize: 11, display: "flex", flexDirection: "column", gap: 4 }}>
-                <div style={{ fontWeight: 600, color: "#fbbf24" }}>⚠ Tool-Call Integrity Warning</div>
+              <div className="detail-section" style={{ borderLeft: "2px solid var(--signal-error)" }}>
+                <div style={{ fontWeight: 600, fontSize: 11, color: "var(--signal-error)" }}>⚠ Tool-Call Integrity Warning</div>
                 {orphan && (
-                  <div style={{ color: "#fca5a5", fontFamily: "var(--font-mono)", fontSize: 10 }}>
+                  <div style={{ color: "var(--signal-error)", fontFamily: "var(--font-mono)", fontSize: 10.5 }}>
                     Orphaned tool call: <strong>{orphan.toolName || orphan.toolCallId}</strong> has no matching tool_result.
                   </div>
                 )}
                 {badArg && (
-                  <div style={{ color: "#fde68a", fontFamily: "var(--font-mono)", fontSize: 10 }}>
+                  <div style={{ color: "var(--signal-error)", fontFamily: "var(--font-mono)", fontSize: 10.5 }}>
                     {badArg.error}
                   </div>
                 )}
@@ -1034,18 +736,18 @@ export default function App() {
 
           {/* Replay Metadata */}
           {(e.replaySource || e.requestKey || e.replayLatencyMs != null || e.tokensSaved != null || e.streamingPreserved !== undefined || e.decision || e.runSeq != null || e.transientRetry || e.toolSchemaDrift || (e.kind === "response" && p?.usage && (p.usage.cachedInputTokens != null || p.usage.cachedTokens != null || p.usage.reasoningTokens != null))) && (
-            <CollapsibleSection title="Replay Metadata" titleColor={e.replaySource === "cache" ? "#22c55e" : "#3b82f6"}>
+            <CollapsibleSection title="Replay Metadata" titleColor={e.replaySource === "cache" ? "var(--signal-cached)" : "var(--text-muted)"}>
               <div className="kv-grid">
                 {e.runSeq != null && (
                   <div className="kv-row">
                     <span className="kv-key">run seq</span>
-                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)" }}>#{e.runSeq}</span>
+                    <span className="kv-val">#{e.runSeq}</span>
                   </div>
                 )}
                 {e.transientRetry && (
                   <div className="kv-row">
                     <span className="kv-key">transient retry</span>
-                    <span className="kv-val" style={{ color: "#fbbf24", fontWeight: 600, fontSize: 11 }}>
+                    <span className="kv-val" style={{ color: "var(--signal-fork)", fontWeight: 600, fontSize: 11 }}>
                       Yes (429 / 502 / 503 / 529)
                     </span>
                   </div>
@@ -1053,7 +755,7 @@ export default function App() {
                 {e.toolSchemaDrift && (
                   <div className="kv-row">
                     <span className="kv-key">schema drift</span>
-                    <span className="kv-val" style={{ color: "#fbbf24", fontFamily: "var(--font-mono)", fontSize: 10 }}>
+                    <span className="kv-val" style={{ color: "var(--signal-fork)", fontSize: 10.5 }}>
                       {String(e.recordedToolsHash || "").slice(0, 8)} → {String(e.currentToolsHash || "").slice(0, 8)}
                     </span>
                   </div>
@@ -1061,7 +763,7 @@ export default function App() {
                 {e.kind === "response" && p?.usage && (p.usage.cachedInputTokens != null || p.usage.cachedTokens != null) && (
                   <div className="kv-row">
                     <span className="kv-key">prompt cache</span>
-                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)", color: "#4ade80" }}>
+                    <span className="kv-val" style={{ color: "var(--signal-cached)" }}>
                       {Number(p.usage.cachedInputTokens ?? p.usage.cachedTokens).toLocaleString()} cached input
                     </span>
                   </div>
@@ -1069,7 +771,7 @@ export default function App() {
                 {e.kind === "response" && p?.usage && p.usage.reasoningTokens != null && (
                   <div className="kv-row">
                     <span className="kv-key">reasoning</span>
-                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)" }}>
+                    <span className="kv-val" style={{ color: "var(--signal-fork)" }}>
                       {Number(p.usage.reasoningTokens).toLocaleString()} tokens
                     </span>
                   </div>
@@ -1083,15 +785,16 @@ export default function App() {
                           display: "inline-flex",
                           alignItems: "center",
                           gap: "4px",
-                          padding: "2px 6px",
+                          padding: "1px 6px",
                           borderRadius: "4px",
-                          fontSize: "11px",
+                          fontSize: "10.5px",
                           fontWeight: 600,
-                          background: e.replaySource === "cache" ? "rgba(34,197,94,0.15)" : "rgba(59,130,246,0.15)",
-                          color: e.replaySource === "cache" ? "#22c55e" : "#3b82f6",
+                          background: e.replaySource === "cache" ? "rgba(16,185,129,0.12)" : "var(--bg-surface)",
+                          color: e.replaySource === "cache" ? "var(--signal-cached)" : "var(--text-primary)",
+                          border: `1px solid ${e.replaySource === "cache" ? "rgba(16,185,129,0.3)" : "var(--border-hairline)"}`
                         }}
                       >
-                        {e.replaySource === "cache" ? "⚡ CACHE" : "🌐 LIVE"}
+                        {e.replaySource === "cache" ? "✓ CACHE" : "● LIVE"}
                       </span>
                     </span>
                   </div>
@@ -1105,23 +808,23 @@ export default function App() {
                           display: "inline-flex",
                           alignItems: "center",
                           gap: "4px",
-                          padding: "2px 6px",
+                          padding: "1px 6px",
                           borderRadius: "4px",
                           fontSize: "10px",
                           fontWeight: 600,
                           textTransform: "uppercase",
                           background:
                             (e as any).decision === "cache_hit"
-                              ? "rgba(34,197,94,0.15)"
+                              ? "rgba(16,185,129,0.12)"
                               : (e as any).decision === "must_execute"
-                                ? "rgba(239,68,68,0.15)"
-                                : "rgba(245,158,11,0.15)",
+                                ? "rgba(239,68,68,0.12)"
+                                : "rgba(245,158,11,0.12)",
                           color:
                             (e as any).decision === "cache_hit"
-                              ? "#22c55e"
+                              ? "var(--signal-cached)"
                               : (e as any).decision === "must_execute"
-                                ? "#ef4444"
-                                : "#f59e0b",
+                                ? "var(--signal-error)"
+                                : "var(--signal-fork)",
                         }}
                       >
                         {(e as any).decision.replace(/_/g, " ")}
@@ -1132,15 +835,15 @@ export default function App() {
                 {(e as any).matchedPattern ? (
                   <div className="kv-row">
                     <span className="kv-key">rule match</span>
-                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)", fontSize: "10px" }}>
+                    <span className="kv-val" style={{ fontSize: "10.5px" }}>
                       {(e as any).matchedPattern}
                     </span>
                   </div>
                 ) : (e as any).decision === "must_execute" ? (
                   <div className="kv-row">
                     <span className="kv-key">rule match</span>
-                    <span className="kv-val" style={{ color: "#f59e0b", fontSize: "10px", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <AlertTriangleIcon size={12} color="#f59e0b" />
+                    <span className="kv-val" style={{ color: "var(--signal-fork)", fontSize: "10.5px", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <AlertTriangleIcon size={12} color="var(--signal-fork)" />
                       <span>No match (defaulted to must_execute)</span>
                     </span>
                   </div>
@@ -1148,7 +851,7 @@ export default function App() {
                 {(e as any).effectiveClass && (
                   <div className="kv-row">
                     <span className="kv-key">safety class</span>
-                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)", fontSize: "10px" }}>
+                    <span className="kv-val" style={{ fontSize: "10.5px" }}>
                       {(e as any).effectiveClass}
                     </span>
                   </div>
@@ -1156,7 +859,7 @@ export default function App() {
                 {e.requestKey && (
                   <div className="kv-row">
                     <span className="kv-key">request key</span>
-                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)", fontSize: "10px" }} title={e.requestKey}>
+                    <span className="kv-val" style={{ fontSize: "10.5px" }} title={e.requestKey}>
                       {e.requestKey.slice(0, 16)}…
                     </span>
                   </div>
@@ -1164,13 +867,13 @@ export default function App() {
                 {e.replayLatencyMs != null && (
                   <div className="kv-row">
                     <span className="kv-key">replay latency</span>
-                    <span className="kv-val">{e.replayLatencyMs} ms</span>
+                    <span className="kv-val">{fmtDuration(e.replayLatencyMs)}</span>
                   </div>
                 )}
                 {e.tokensSaved != null && (
                   <div className="kv-row">
                     <span className="kv-key">tokens saved</span>
-                    <span className="kv-val" style={{ color: "#22c55e", fontWeight: 600 }}>
+                    <span className="kv-val" style={{ color: "var(--signal-cached)", fontWeight: 600 }}>
                       {e.tokensSaved.toLocaleString()}
                     </span>
                   </div>
@@ -1180,19 +883,19 @@ export default function App() {
                     <span className="kv-key">streaming</span>
                     <span className="kv-val">
                       {e.streamingPreserved ? (
-                        <span style={{ color: "#22c55e", fontSize: "11px", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                          <CheckIcon size={12} color="#22c55e" />
+                        <span style={{ color: "var(--signal-cached)", fontSize: "11px", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          <CheckIcon size={12} color="var(--signal-cached)" />
                           <span>Chunks Preserved</span>
                         </span>
                       ) : (
                         <span
                           style={{
-                            fontSize: 9,
-                            padding: "2px 6px",
+                            fontSize: 9.5,
+                            padding: "1px 6px",
                             borderRadius: 4,
                             fontWeight: 600,
-                            background: "rgba(245,158,11,0.2)",
-                            color: "#f59e0b",
+                            background: "rgba(245,158,11,0.12)",
+                            color: "var(--signal-fork)",
                             border: "1px solid rgba(245,158,11,0.3)",
                             display: "inline-flex",
                             alignItems: "center",
@@ -1200,8 +903,8 @@ export default function App() {
                           }}
                           title="SSE/chunked response was flattened into a single body during replay"
                         >
-                          <AlertTriangleIcon size={11} color="#f59e0b" />
-                          <span>Flattened (Chunks not preserved)</span>
+                          <AlertTriangleIcon size={11} color="var(--signal-fork)" />
+                          <span>Flattened</span>
                         </span>
                       )}
                     </span>
@@ -1210,14 +913,12 @@ export default function App() {
                 {e.overridden && (
                   <div className="kv-row">
                     <span className="kv-key">overridden</span>
-                    <span className="kv-val" style={{ color: "#f59e0b" }}>true</span>
+                    <span className="kv-val" style={{ color: "var(--signal-fork)" }}>true</span>
                   </div>
                 )}
               </div>
             </CollapsibleSection>
           )}
-
-          <div className="divider" />
 
           {e.kind === "state_snapshot" ? (
             <StateInspector event={e} />
@@ -1226,16 +927,15 @@ export default function App() {
           ) : e.kind === "checkpoint" ? (
             <CheckpointView event={e} />
           ) : e.kind === "note" && p?.kind === "langgraph_node" ? (
-            // ── LangGraph Node Inspector ──────────────────────────────────────
             <>
               <div className="detail-section">
-                <div className="detail-section-label" style={{ color: "rgb(20,184,166)" }}>
+                <div className="detail-section-label">
                   ◈ LangGraph Node {p.event === "chain_end" ? "(End)" : ""}
                 </div>
                 <div className="kv-grid">
                   <div className="kv-row">
                     <span className="kv-key">node</span>
-                    <span className="kv-val" style={{ fontFamily: "var(--font-mono)", color: "rgb(20,184,166)", fontWeight: 600 }}>
+                    <span className="kv-val" style={{ fontWeight: 600 }}>
                       {p.node}
                     </span>
                   </div>
@@ -1248,7 +948,7 @@ export default function App() {
                   {Array.isArray(p.triggers) && p.triggers.length > 0 && (
                     <div className="kv-row">
                       <span className="kv-key">triggered by</span>
-                      <span className="kv-val" style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>
+                      <span className="kv-val" style={{ fontSize: 11 }}>
                         {(p.triggers as string[]).join(" → ")}
                       </span>
                     </div>
@@ -1256,7 +956,7 @@ export default function App() {
                   {Array.isArray(p.path) && p.path.length > 0 && (
                     <div className="kv-row">
                       <span className="kv-key">path</span>
-                      <span className="kv-val" style={{ fontFamily: "var(--font-mono)", fontSize: 10 }}>
+                      <span className="kv-val" style={{ fontSize: 10.5 }}>
                         {(p.path as string[]).join(" / ")}
                       </span>
                     </div>
@@ -1264,43 +964,29 @@ export default function App() {
                   {p.checkpointNs && (
                     <div className="kv-row">
                       <span className="kv-key">checkpoint ns</span>
-                      <span className="kv-val" style={{ fontFamily: "var(--font-mono)", fontSize: 10 }}>{p.checkpointNs}</span>
+                      <span className="kv-val" style={{ fontSize: 10.5 }}>{p.checkpointNs}</span>
                     </div>
                   )}
                 </div>
               </div>
               
               {(p.state_before || stateUpdate) && (
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "16px", marginBottom: "8px" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 16px 4px 16px" }}>
                   <div className="detail-section-label" style={{ margin: 0 }}>State Views</div>
-                  <div style={{ display: "flex", gap: "4px", background: "rgba(0,0,0,0.2)", padding: "2px", borderRadius: "4px" }}>
-                    <button 
+                  <div className="nav-segmented">
+                    <button
+                      type="button"
                       onClick={() => setStateViewMode("human")}
-                      style={{ 
-                        border: "none", 
-                        background: stateViewMode === "human" ? "rgba(255,255,255,0.1)" : "transparent",
-                        color: stateViewMode === "human" ? "#fff" : "rgba(255,255,255,0.5)",
-                        padding: "4px 8px",
-                        fontSize: "10px",
-                        borderRadius: "3px",
-                        cursor: "pointer",
-                        fontWeight: stateViewMode === "human" ? 600 : 400
-                      }}
+                      className={`nav-tab ${stateViewMode === "human" ? "active" : ""}`}
+                      style={{ fontSize: "10px", padding: "2px 7px" }}
                     >
-                      Human Readable
+                      Human
                     </button>
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => setStateViewMode("raw")}
-                      style={{ 
-                        border: "none", 
-                        background: stateViewMode === "raw" ? "rgba(255,255,255,0.1)" : "transparent",
-                        color: stateViewMode === "raw" ? "#fff" : "rgba(255,255,255,0.5)",
-                        padding: "4px 8px",
-                        fontSize: "10px",
-                        borderRadius: "3px",
-                        cursor: "pointer",
-                        fontWeight: stateViewMode === "raw" ? 600 : 400
-                      }}
+                      className={`nav-tab ${stateViewMode === "raw" ? "active" : ""}`}
+                      style={{ fontSize: "10px", padding: "2px 7px" }}
                     >
                       Raw JSON
                     </button>
@@ -1309,24 +995,17 @@ export default function App() {
               )}
 
               {p.state_before && (
-                <>
-                  <div className="divider" />
-                  <CollapsibleSection title="State Before (Inputs)" titleColor="rgb(20,184,166)">
-                    {stateViewMode === "human" ? <HumanReadableState data={p.state_before} /> : <JsonView data={p.state_before} />}
-                  </CollapsibleSection>
-                </>
+                <CollapsibleSection title="State Before (Inputs)">
+                  {stateViewMode === "human" ? <HumanReadableState data={p.state_before} /> : <JsonView data={p.state_before} />}
+                </CollapsibleSection>
               )}
               
               {stateUpdate && (
-                <>
-                  <div className="divider" />
-                  <CollapsibleSection title="State Update (Outputs)" titleColor="rgb(20,184,166)">
-                    {stateViewMode === "human" ? <HumanReadableState data={stateUpdate} /> : <JsonView data={stateUpdate} />}
-                  </CollapsibleSection>
-                </>
+                <CollapsibleSection title="State Update (Outputs)">
+                  {stateViewMode === "human" ? <HumanReadableState data={stateUpdate} /> : <JsonView data={stateUpdate} />}
+                </CollapsibleSection>
               )}
 
-              <div className="divider" />
               <CollapsibleSection title="Raw Payload" defaultOpen={false}>
                 <div style={{ marginBottom: 8, fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase" }}>Start Payload</div>
                 <JsonView data={p} />
@@ -1359,11 +1038,45 @@ export default function App() {
       {/* Header */}
       <header className="header">
         <div className="header-brand">
-          <div className="header-logo" style={{ width: "50px", height: "50px", overflow: "hidden", border: "none", background: "transparent" }}>
+          <div className="header-logo" style={{ width: "34px", height: "34px", overflow: "hidden", border: "none", background: "transparent" }}>
             <img src="https://res.cloudinary.com/decbdlnqg/image/upload/v1782286461/aerograph-logo_2_uwysko.png" alt="Logo" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
           </div>
           <span className="title">AeroGraph</span>
         </div>
+
+        {viewMode !== "projects" && (
+          <nav className="nav-segmented" aria-label="Workspace views">
+            <button
+              type="button"
+              className={`nav-tab ${viewMode === "trace" ? "active" : ""}`}
+              onClick={() => setViewMode("trace")}
+            >
+              Trace Graph
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${viewMode === "waterfall" ? "active" : ""}`}
+              onClick={() => setViewMode("waterfall")}
+            >
+              Waterfall
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${viewMode === "topology" ? "active" : ""}`}
+              onClick={() => setViewMode("topology")}
+            >
+              Workflow Topology
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${viewMode === "lineage" ? "active" : ""}`}
+              onClick={() => setViewMode("lineage")}
+            >
+              Project Lineage
+            </button>
+          </nav>
+        )}
+
         <div className="controls">
           {/* Live toggle */}
           <label className="live-toggle">
@@ -1376,52 +1089,8 @@ export default function App() {
             {liveUpdating ? "Live" : "Paused"}
           </label>
 
-          {viewMode !== "projects" && (
-            <div style={{ display: "flex", gap: "8px", marginRight: "16px" }}>
-              <button
-                className={`btn ${viewMode === "trace" ? "btn-primary" : ""}`}
-                onClick={() => setViewMode("trace")}
-              >
-                Trace Graph
-              </button>
-              <button
-                className={`btn ${viewMode === "topology" ? "btn-primary" : ""}`}
-                onClick={() => setViewMode("topology")}
-              >
-                Workflow Topology
-              </button>
-              <button
-                className={`btn ${viewMode === "lineage" ? "btn-primary" : ""}`}
-                onClick={() => setViewMode("lineage")}
-              >
-                Project Lineage
-              </button>
-            </div>
-          )}
-
-          {/* Project Config */}
-          <button
-            className="btn"
-            style={{ display: "flex", alignItems: "center", gap: "6px" }}
-            onClick={() => setProjectConfigOpen(true)}
-            title="Project Agent Configuration"
-          >
-            <SettingsIcon size={13} />
-            <span>Config</span>
-          </button>
-
-          {/* Theme toggle */}
-          <button
-            className="theme-toggle btn"
-            onClick={() => setIsDark(!isDark)}
-            title="Toggle theme"
-            style={{ display: "flex", alignItems: "center", justifyContent: "center" }}
-          >
-            {isDark ? <SunIcon size={14} /> : <MoonIcon size={14} />}
-          </button>
-
           {/* Replay Control Panel */}
-          {(viewMode === "trace" || viewMode === "topology") && (
+          {(viewMode === "trace" || viewMode === "waterfall" || viewMode === "topology") && (
             <ReplayControlPanel
               api={api}
               activeTraceId={traceId}
@@ -1434,76 +1103,149 @@ export default function App() {
             />
           )}
 
-          {/* Delete Trace */}
-          {traceId && (viewMode === "trace" || viewMode === "topology") && (
-            <button
-              className="btn btn-danger"
-              style={{ background: "var(--bg-error, #ef4444)", color: "#fff", borderColor: "var(--border-error, #dc2626)" }}
-              onClick={async () => {
-                if (window.confirm("Are you sure you want to delete this trace? This action cannot be undone.")) {
-                  try {
-                    await api.deleteTrace(traceId);
-                    setTraceId("");
-                    refreshTraces();
-                  } catch (err: any) {
-                    setError(err.message ?? "Failed to delete trace");
-                  }
-                }
-              }}
-              title="Delete Trace"
-            >
-              🗑️ Delete Trace
-            </button>
-          )}
+          {/* Project Config */}
+          <button
+            className="btn"
+            onClick={() => setProjectConfigOpen(true)}
+            title="Project Agent Configuration"
+          >
+            <SettingsIcon size={13} />
+            <span>Config</span>
+          </button>
+
+          {/* Theme toggle */}
+          <button
+            className="theme-toggle btn"
+            onClick={() => setIsDark(!isDark)}
+            title="Toggle theme"
+          >
+            {isDark ? <SunIcon size={14} /> : <MoonIcon size={14} />}
+          </button>
 
           {/* Refresh */}
           <button
-            className="btn btn-accent"
+            className="btn"
             onClick={() => {
               refreshTraces();
               if (traceId) loadTrace(traceId);
             }}
+            title="Refresh traces"
           >
             ↻ Refresh
           </button>
+
+          {/* Far-right subtle overflow menu (holds destructive Delete Trace) */}
+          {traceId && (viewMode === "trace" || viewMode === "waterfall" || viewMode === "topology") && (
+            <div ref={headerMenuRef} style={{ position: "relative" }}>
+              <button
+                type="button"
+                className="btn"
+                aria-label="More trace actions"
+                aria-expanded={headerMenuOpen}
+                onClick={() => setHeaderMenuOpen((v) => !v)}
+                title="More actions"
+                style={{ padding: "5px 9px", fontWeight: 700, letterSpacing: "0.05em" }}
+              >
+                ⋯
+              </button>
+              {headerMenuOpen && (
+                <div
+                  role="menu"
+                  style={{
+                    position: "absolute",
+                    top: "calc(100% + 6px)",
+                    right: 0,
+                    zIndex: 100,
+                    minWidth: 168,
+                    background: "var(--bg-surface)",
+                    border: "1px solid var(--border-subtle)",
+                    borderRadius: 8,
+                    padding: 4,
+                    boxShadow: "var(--shadow-md)",
+                    display: "flex",
+                    flexDirection: "column"
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={async () => {
+                      setHeaderMenuOpen(false);
+                      if (window.confirm("Are you sure you want to delete this trace? This action cannot be undone.")) {
+                        try {
+                          await api.deleteTrace(traceId);
+                          setTraceId("");
+                          refreshTraces();
+                        } catch (err: any) {
+                          setError(err.message ?? "Failed to delete trace");
+                        }
+                      }
+                    }}
+                    style={{
+                      width: "100%",
+                      textAlign: "left",
+                      padding: "7px 10px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "transparent",
+                      color: "var(--accent-alert)",
+                      fontSize: 12,
+                      fontWeight: 500,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8
+                    }}
+                  >
+                    <span>Delete Trace</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </header>
       {/* Error bar */}
       {error && (
         <div className="error" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-          <AlertTriangleIcon size={14} color="#ef4444" />
+          <AlertTriangleIcon size={14} color="var(--signal-error)" />
           <span>{error}</span>
         </div>
       )}
 
       {/* Body */}
       {viewMode === "projects" ? (
-        <main className="main" style={{ display: "flex", flexDirection: "column", padding: 40, alignItems: "center", overflowY: "auto", background: "var(--bg-base)" }}>
-          <h2 style={{ color: "var(--text-primary)", marginBottom: 24, fontSize: 24 }}>Select a Project Workspace</h2>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 16, justifyContent: "center", maxWidth: 800 }}>
+        <main className="main" style={{ display: "flex", flexDirection: "column", padding: 48, alignItems: "center", overflowY: "auto", background: "var(--bg-canvas)" }}>
+          <h2 style={{ color: "var(--text-primary)", marginBottom: 20, fontSize: 20, fontWeight: 600 }}>Select a Project Workspace</h2>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 14, justifyContent: "center", maxWidth: 800 }}>
             {uniqueProjects.length === 0 && <div style={{ color: "var(--text-muted)" }}>No projects found in database.</div>}
             {uniqueProjects.map(proj => (
-              <div 
+              <div
                 key={proj}
                 onClick={() => { setFilterProjectId(proj); setViewMode("trace"); }}
-                style={{ 
-                  background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", 
-                  padding: "24px 32px", borderRadius: 8, cursor: "pointer", minWidth: 200,
-                  textAlign: "center", transition: "all 0.2s"
+                style={{
+                  background: "var(--bg-panel)",
+                  border: "1px solid var(--border-hairline)",
+                  padding: "20px 28px",
+                  borderRadius: 8,
+                  cursor: "pointer",
+                  minWidth: 200,
+                  textAlign: "center",
+                  transition: "border-color 0.15s ease"
                 }}
-                onMouseOver={(e) => e.currentTarget.style.borderColor = "var(--accent)"}
-                onMouseOut={(e) => e.currentTarget.style.borderColor = "var(--border-subtle)"}
+                onMouseOver={(e) => (e.currentTarget.style.borderColor = "var(--border-strong)")}
+                onMouseOut={(e) => (e.currentTarget.style.borderColor = "var(--border-hairline)")}
               >
-                <div style={{ fontSize: 18, color: "var(--text-primary)", fontWeight: "bold" }}>{proj}</div>
+                <div style={{ fontSize: 15, color: "var(--text-primary)", fontWeight: 600, fontFamily: "var(--font-mono)" }}>{proj}</div>
               </div>
             ))}
           </div>
         </main>
       ) : (
-      <main className="main" style={{ gridTemplateColumns: `${leftSidebarOpen ? '280px' : '0px'} 1fr ${rightSidebarOpen ? '380px' : '0px'}`, transition: 'grid-template-columns 0.3s ease' }}>
+      <main className="main" style={{ gridTemplateColumns: `${leftSidebarOpen ? '280px' : '0px'} 1fr ${rightSidebarOpen ? '380px' : '0px'}`, transition: 'grid-template-columns 0.25s ease' }}>
         {/* Left Sidebar: Traces */}
         <aside className="side side-left">
-          <div className="side-header" style={{ padding: "16px" }}>
+          <div className="side-header" style={{ padding: "12px 14px" }}>
             <span className="side-title">Traces</span>
           </div>
           <GlobalFilterBar
@@ -1515,19 +1257,56 @@ export default function App() {
             }}
             onClearProject={() => setFilterProjectId("")}
           />
-          <div style={{ padding: "12px", borderBottom: "1px solid var(--border-subtle)", background: "var(--bg-surface)" }}>
-            <input 
-              type="text" 
-              placeholder="Search traces..." 
+          <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--border-hairline)", background: "var(--bg-panel)", display: "flex", flexDirection: "column", gap: 8 }}>
+            <input
+              type="text"
+              placeholder="Search traces..."
               value={traceSearch}
               onChange={(e) => setTraceSearch(e.target.value)}
               style={{
-                width: "100%", padding: "6px 10px", borderRadius: "4px", 
-                border: "1px solid var(--border-subtle)", background: "var(--bg-base)",
+                width: "100%", padding: "6px 10px", borderRadius: "6px",
+                border: "1px solid var(--border-hairline)", background: "var(--bg-surface)",
                 color: "var(--text-primary)", fontSize: "12px", fontFamily: "var(--font-sans)",
                 outline: "none"
               }}
             />
+            {(() => {
+              const activeList = traces.filter((t) => !t.isDeleted);
+              const errTotal = activeList.filter((t) => {
+                if (t.traceId === traceId && analysis?.failures?.length) return true;
+                return (t.summary?.errorCount ?? 0) > 0;
+              }).length;
+              const loopTotal = activeList.filter((t) => {
+                if (t.traceId === traceId && analysis?.loops?.length) return true;
+                return (t.summary?.loopCount ?? 0) > 0;
+              }).length;
+              const forkTotal = activeList.filter((t) => t.replayRun?.mode === "fork" || Boolean(t.derivedFrom)).length;
+
+              return (
+                <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                  {[
+                    { id: "all" as const, label: "All", count: activeList.length },
+                    { id: "errors" as const, label: "Errors", count: errTotal },
+                    { id: "loops" as const, label: "Loops", count: loopTotal },
+                    { id: "forks" as const, label: "Forks", count: forkTotal },
+                  ].map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      className={`quick-filter-pill ${traceFilter === pill.id ? "active" : ""}`}
+                      onClick={() => setTraceFilter(pill.id)}
+                    >
+                      <span>{pill.label}</span>
+                      {pill.count > 0 && pill.id !== "all" && (
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, opacity: 0.85 }}>
+                          {pill.count}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
           <div style={{ flex: 1, overflowY: "auto" }}>
             {(() => {
@@ -1542,49 +1321,147 @@ export default function App() {
                 }
               });
 
-              const renderTrace = (t: TraceMeta, depth = 0) => {
+              const matchesFilter = (t: TraceMeta): boolean => {
+                const alias = generateAlias(t.traceId, "Trace").toLowerCase();
+                const searchTerms = traceSearch.toLowerCase().trim();
+                if (searchTerms && !t.traceId.toLowerCase().includes(searchTerms) && !alias.includes(searchTerms) && !(t.replayRun?.runId?.toLowerCase().includes(searchTerms))) {
+                  return false;
+                }
+                const errCount = t.traceId === traceId && analysis ? analysis.failures.length : (t.summary?.errorCount ?? 0);
+                const loopCount = t.traceId === traceId && analysis ? analysis.loops.length : (t.summary?.loopCount ?? 0);
+                const isFork = t.replayRun?.mode === "fork" || Boolean(t.derivedFrom);
+                if (traceFilter === "errors") return errCount > 0;
+                if (traceFilter === "loops") return loopCount > 0;
+                if (traceFilter === "forks") return isFork;
+                return true;
+              };
+
+              const renderTraceRow = (t: TraceMeta, depth = 0) => {
                 const alias = generateAlias(t.traceId, "Trace");
-                const searchTerms = traceSearch.toLowerCase();
-                const matchesSearch = t.traceId.toLowerCase().includes(searchTerms) || alias.toLowerCase().includes(searchTerms);
-                const children = childrenByParent[t.traceId] || [];
+                const isCurrent = t.traceId === traceId;
+                const errCount = isCurrent && analysis ? Math.max(analysis.failures.length, t.summary?.errorCount ?? 0) : (t.summary?.errorCount ?? 0);
+                const durationMs = isCurrent && traceStats
+                  ? (traceStats.totalDurationMs ?? (traceStats.traceStartedAt && traceStats.traceEndedAt ? Math.max(0, new Date(traceStats.traceEndedAt).getTime() - new Date(traceStats.traceStartedAt).getTime()) : t.summary?.totalDurationMs))
+                  : (t.summary?.totalDurationMs ?? t.summary?.wallClockMs ?? null);
+                const totalTokens = isCurrent && traceStats?.totalTokens != null
+                  ? traceStats.totalTokens
+                  : (t.summary?.totalTokens ?? null);
+                const cachedTokens = isCurrent && traceStats?.cachedTotalTokens != null
+                  ? traceStats.cachedTotalTokens
+                  : (t.summary?.cachedTokens ?? 0);
+                const primaryModel = isCurrent && traceStats?.modelBreakdown?.[0]?.modelName
+                  ? traceStats.modelBreakdown[0].modelName
+                  : t.summary?.primaryModel;
+                const savedUsd = cachedTokens > 0 ? estimateQuickSavedUsd(primaryModel, cachedTokens) : 0;
+                const mode = t.replayRun?.mode ?? (t.derivedFrom ? "fork" : "record");
+                const tooltip = `${t.traceId}${t.replayRun?.runId ? ` · Run: ${t.replayRun.runId}` : ""}`;
 
                 return (
-                  <div key={t.traceId}>
-                    <div 
-                      className={`trace-list-item ${t.traceId === traceId ? "active" : ""}`}
-                      onClick={() => setTraceId(t.traceId)}
-                      style={{ paddingLeft: `${12 + depth * 16}px`, display: matchesSearch || searchTerms === "" ? "flex" : "none", flexDirection: "column", alignItems: "flex-start", gap: 3 }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: 6 }}>
-                        <div style={{ fontFamily: "var(--font-mono)", fontSize: "13px", color: "var(--text-primary)", fontWeight: depth === 0 ? "bold" : "normal" }}>
+                  <div
+                    key={t.traceId}
+                    className={`trace-list-item ${isCurrent ? "active" : ""} ${mode === "fork" ? "is-fork" : ""}`}
+                    onClick={() => setTraceId(t.traceId)}
+                    title={tooltip}
+                    style={{
+                      paddingLeft: `${12 + depth * 14}px`,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4
+                    }}
+                  >
+                    {/* Line 1: Status dot + Trace Name + Monochrome/Signal Mode Tag */}
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: 6, minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                        <span
+                          style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: "50%",
+                            flexShrink: 0,
+                            background: errCount > 0 ? "var(--signal-error)" : mode === "fork" ? "var(--signal-fork)" : "var(--signal-cached)"
+                          }}
+                          title={errCount > 0 ? `${errCount} error(s)` : mode === "fork" ? "Fork branch" : "Healthy"}
+                        />
+                        <span
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontVariantNumeric: "tabular-nums",
+                            fontSize: "12px",
+                            color: "var(--text-primary)",
+                            fontWeight: depth === 0 ? 600 : 500,
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis"
+                          }}
+                        >
                           {depth > 0 ? "↳ " : ""}{alias}
-                        </div>
-                        {t.replayRun?.mode === "replay" && (
-                          <span style={{ fontSize: "9px", padding: "1px 5px", borderRadius: "3px", fontWeight: 700, background: "rgba(34,197,94,0.15)", color: "#22c55e", border: "1px solid rgba(34,197,94,0.3)" }}>
-                            🔁 REPLAY
-                          </span>
-                        )}
-                        {t.replayRun?.mode === "fork" && (
-                          <span style={{ fontSize: "9px", padding: "1px 5px", borderRadius: "3px", fontWeight: 700, background: "rgba(168,85,247,0.15)", color: "#c084fc", border: "1px solid rgba(168,85,247,0.3)" }}>
-                            ⑂ FORK
-                          </span>
-                        )}
-                        {t.replayRun?.mode === "record" && (
-                          <span style={{ fontSize: "9px", padding: "1px 5px", borderRadius: "3px", fontWeight: 700, background: "rgba(59,130,246,0.15)", color: "#3b82f6", border: "1px solid rgba(59,130,246,0.3)" }}>
-                            ⏺ RECORD
-                          </span>
-                        )}
+                        </span>
                       </div>
-                      <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-                        {t.eventCount} events {t.environment ? ` · ${t.environment}` : ""}
-                        {t.replayRun ? ` · ${t.replayRun.runId}` : ""}
-                      </div>
+
+                      {mode === "replay" ? (
+                        <span style={{ fontSize: 9, padding: "1px 5px", borderRadius: 4, fontWeight: 600, fontFamily: "var(--font-mono)", background: "rgba(16,185,129,0.1)", color: "var(--signal-cached)", border: "1px solid rgba(16,185,129,0.3)", flexShrink: 0 }}>
+                          REPLAY
+                        </span>
+                      ) : mode === "fork" ? (
+                        <span style={{ fontSize: 9, padding: "1px 5px", borderRadius: 4, fontWeight: 600, fontFamily: "var(--font-mono)", background: isCurrent ? "rgba(245,158,11,0.12)" : "var(--bg-surface)", color: isCurrent ? "var(--signal-fork)" : "var(--text-secondary)", border: `1px solid ${isCurrent ? "rgba(245,158,11,0.35)" : "var(--border-hairline)"}`, flexShrink: 0 }}>
+                          FORK
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: 9, padding: "1px 5px", borderRadius: 4, fontWeight: 600, fontFamily: "var(--font-mono)", background: "var(--bg-surface)", color: "var(--text-muted)", border: "1px solid var(--border-hairline)", flexShrink: 0 }}>
+                          RECORD
+                        </span>
+                      )}
                     </div>
-                    {children.map(child => renderTrace(child, depth + 1))}
+
+                    {/* Line 2: events · duration · tokens + saved pill + clock time */}
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: 6, fontSize: 10.5, fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums", color: "var(--text-muted)", minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0, overflow: "hidden" }}>
+                        <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {t.eventCount} ev
+                          {durationMs != null ? ` · ${fmtDurationCompact(durationMs)}` : ""}
+                          {totalTokens != null && totalTokens > 0 ? ` · ${totalTokens.toLocaleString()} tok` : ""}
+                        </span>
+                        {cachedTokens > 0 && (
+                          <span
+                            style={{
+                              fontSize: 9,
+                              fontWeight: 600,
+                              padding: "0px 4px",
+                              borderRadius: 4,
+                              background: "rgba(16,185,129,0.1)",
+                              color: "var(--signal-cached)",
+                              border: "1px solid rgba(16,185,129,0.28)",
+                              flexShrink: 0
+                            }}
+                            title={`${cachedTokens.toLocaleString()} cached tokens`}
+                          >
+                            {formatUsd(savedUsd)} saved
+                          </span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 10, flexShrink: 0 }}>
+                        {fmtClockTime(t.updatedAt)}
+                      </span>
+                    </div>
                   </div>
                 );
               };
-              return rootTraces.map(t => renderTrace(t, 0));
+
+              if (traceFilter !== "all" || traceSearch.trim() !== "") {
+                const flatMatches = activeTraces.filter(matchesFilter);
+                if (flatMatches.length === 0) {
+                  return <div style={{ padding: 16, fontSize: 12, color: "var(--text-muted)" }}>No matching traces.</div>;
+                }
+                return flatMatches.map((t) => renderTraceRow(t, t.derivedFrom?.baseTraceId ? 1 : 0));
+              }
+
+              const renderTree = (t: TraceMeta, depth = 0): JSX.Element => (
+                <div key={t.traceId}>
+                  {renderTraceRow(t, depth)}
+                  {(childrenByParent[t.traceId] || []).map((child) => renderTree(child, depth + 1))}
+                </div>
+              );
+              return rootTraces.map((t) => renderTree(t, 0));
             })()}
           </div>
         </aside>
@@ -1625,37 +1502,36 @@ export default function App() {
                     left: "50%",
                     transform: "translateX(-50%)",
                     zIndex: 25,
-                    background: "rgba(15, 23, 42, 0.92)",
-                    backdropFilter: "blur(8px)",
-                    border: "1px solid rgba(34, 197, 94, 0.4)",
+                    background: "var(--bg-panel)",
+                    border: "1px solid rgba(16, 185, 129, 0.38)",
                     borderRadius: 8,
-                    padding: "6px 14px",
+                    padding: "6px 12px",
                     display: "flex",
                     alignItems: "center",
                     gap: 10,
                     fontSize: 12,
-                    color: "#f8fafc",
-                    boxShadow: "0 4px 16px rgba(0,0,0,0.35)",
+                    color: "var(--text-primary)",
+                    boxShadow: "var(--shadow-sm)",
                     pointerEvents: "auto"
                   }}
                 >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "rgba(34, 197, 94, 0.2)", color: "#22c55e", padding: "2px 7px", borderRadius: 4, fontWeight: 700, fontSize: 11 }}>
-                    🔁 REPLAY RUN
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "rgba(16, 185, 129, 0.12)", color: "var(--signal-cached)", border: "1px solid rgba(16, 185, 129, 0.28)", padding: "1px 6px", borderRadius: 4, fontWeight: 600, fontSize: 10.5, fontFamily: "var(--font-mono)" }}>
+                    ▶ REPLAY
                   </span>
-                  <span>
-                    Run <code style={{ fontFamily: "var(--font-mono)", color: "#38bdf8", fontWeight: 600 }}>{activeMeta.replayRun.runId}</code>
+                  <span style={{ color: "var(--text-secondary)", fontSize: 11.5 }}>
+                    Run <code style={{ color: "var(--text-primary)", fontWeight: 600 }}>{activeMeta.replayRun.runId}</code>
                     {activeMeta.replayRun.cassetteRunId && (
-                      <> · Replayed from cassette <code style={{ fontFamily: "var(--font-mono)", color: "#a78bfa" }}>{activeMeta.replayRun.cassetteRunId}</code></>
+                      <> · Cassette <code style={{ color: "var(--text-secondary)" }}>{activeMeta.replayRun.cassetteRunId}</code></>
                     )}
                     {activeMeta.replayRun.sourceTraceId && (
                       <>
-                        {" "}· Source Trace:{" "}
+                        {" "}· Source:{" "}
                         <button
                           onClick={() => setTraceId(activeMeta.replayRun!.sourceTraceId!)}
                           style={{
                             background: "transparent",
                             border: "none",
-                            color: "#38bdf8",
+                            color: "var(--signal-cached)",
                             cursor: "pointer",
                             textDecoration: "underline",
                             fontFamily: "var(--font-mono)",
@@ -1679,34 +1555,33 @@ export default function App() {
                     left: "50%",
                     transform: "translateX(-50%)",
                     zIndex: 25,
-                    background: "rgba(15, 23, 42, 0.92)",
-                    backdropFilter: "blur(8px)",
-                    border: "1px solid rgba(168, 85, 247, 0.4)",
+                    background: "var(--bg-panel)",
+                    border: "1px solid rgba(245, 158, 11, 0.45)",
                     borderRadius: 8,
-                    padding: "6px 14px",
+                    padding: "6px 12px",
                     display: "flex",
                     alignItems: "center",
                     gap: 10,
                     fontSize: 12,
-                    color: "#f8fafc",
-                    boxShadow: "0 4px 16px rgba(0,0,0,0.35)",
+                    color: "var(--text-primary)",
+                    boxShadow: "var(--shadow-sm)",
                     pointerEvents: "auto"
                   }}
                 >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "rgba(168, 85, 247, 0.2)", color: "#c084fc", padding: "2px 7px", borderRadius: 4, fontWeight: 700, fontSize: 11 }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "rgba(245, 158, 11, 0.12)", color: "var(--signal-fork)", border: "1px solid rgba(245, 158, 11, 0.35)", padding: "1px 6px", borderRadius: 4, fontWeight: 600, fontSize: 10.5, fontFamily: "var(--font-mono)" }}>
                     ⑂ FORKED RUN
                   </span>
-                  <span>
-                    Run <code style={{ fontFamily: "var(--font-mono)", color: "#38bdf8", fontWeight: 600 }}>{activeMeta.replayRun.runId}</code>
+                  <span style={{ color: "var(--text-secondary)", fontSize: 11.5 }}>
+                    Run <code style={{ color: "var(--text-primary)", fontWeight: 600 }}>{activeMeta.replayRun.runId}</code>
                     {activeMeta.replayRun.sourceTraceId && (
                       <>
-                        {" "}· Forked from Trace:{" "}
+                        {" "}· From:{" "}
                         <button
                           onClick={() => setTraceId(activeMeta.replayRun!.sourceTraceId!)}
                           style={{
                             background: "transparent",
                             border: "none",
-                            color: "#38bdf8",
+                            color: "var(--signal-fork)",
                             cursor: "pointer",
                             textDecoration: "underline",
                             fontFamily: "var(--font-mono)",
@@ -1722,20 +1597,34 @@ export default function App() {
                 </div>
               )}
 
-              {viewMode === "topology" ? (
+              {viewMode === "waterfall" ? (
+                <WaterfallView
+                  events={visibleEvents}
+                  selectedSpanId={selected?.event.spanId ?? null}
+                  onSelectSpan={selectSpan}
+                />
+              ) : viewMode === "topology" ? (
                 <WorkflowTopologyView
                   events={visibleEvents}
                   traceId={traceId}
                   isDark={isDark}
                   onSelectSpanId={(spanId) => {
                     const ev = events.find((e) => e.spanId === spanId);
-                    if (ev) setSelected({ event: ev });
+                    if (ev) selectSpan(ev);
                   }}
                 />
               ) : (
                 <>
                   {/* Playback controls */}
-                  <div className="playback-controls">
+                  <div
+                    className="playback-controls"
+                    style={{
+                      top:
+                        activeMeta?.replayRun?.mode === "replay" || activeMeta?.replayRun?.mode === "fork"
+                          ? 60
+                          : 14
+                    }}
+                  >
                     <button
                       className="playback-btn"
                       disabled={currentStep <= 1}
@@ -1775,7 +1664,7 @@ export default function App() {
                     nodeTypes={nodeTypes}
                     onNodeClick={(_, node) => {
                       const event = events.find((e) => e.spanId === node.id);
-                      if (event) setSelected({ event });
+                      if (event) selectSpan(event);
                     }}
                     fitView
                     fitViewOptions={{ padding: 0.15 }}
@@ -1784,7 +1673,7 @@ export default function App() {
                     proOptions={{ hideAttribution: true }}
                   >
                     <FitViewOnUpdate traceId={traceId} />
-                    <Background color={isDark ? "#334155" : "#e2e8f0"} variant={BackgroundVariant.Dots} gap={24} size={1} />
+                    <Background color={isDark ? "#1C1C1E" : "#E4E4E7"} variant={BackgroundVariant.Dots} gap={20} size={1} />
                     <Controls showInteractive={false} />
                   </ReactFlow>
                 </>
@@ -1794,315 +1683,66 @@ export default function App() {
 
         </section>
 
-        {/* Sidebar */}
+        {/* Right Sidebar: Sticky 2-Tab Switcher (Inspector | Analytics) */}
         <aside className="side side-right">
-          <div 
-            className="side-header hover:bg-bg-hover transition-colors" 
-            style={{ cursor: "pointer", userSelect: "none" }} 
-            onClick={() => setLineageOpen(!lineageOpen)}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <span className="side-title">Lineage</span>
-              <span style={{ fontSize: "10px", color: "var(--text-muted)", transition: "transform 0.3s", transform: lineageOpen ? "rotate(180deg)" : "rotate(0deg)" }}>▼</span>
-            </div>
-            {forkPointSpanId && (
-              <button 
-                className="btn" 
-                onClick={(e) => { e.stopPropagation(); jumpToForkPoint(); }}
-              >
-                Jump to fork
-              </button>
-            )}
-          </div>
           <div
-            className={`accordion-content ${lineageOpen ? "open" : ""}`}
-            style={{ borderBottom: lineageOpen ? "1px solid var(--border-subtle)" : "none" }}
+            style={{
+              position: "sticky",
+              top: 0,
+              zIndex: 10,
+              background: "var(--bg-surface)",
+              borderBottom: "1px solid var(--border-subtle)",
+              padding: "10px 14px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              flexShrink: 0
+            }}
           >
-            <div className="accordion-inner">
-              <div
+            <div className="nav-segmented" role="tablist" aria-label="Right panel tabs">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === "inspector"}
+                className={`nav-tab ${rightTab === "inspector" ? "active" : ""}`}
+                onClick={() => setRightTab("inspector")}
+              >
+                Inspector{selected ? " •" : ""}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === "analytics"}
+                className={`nav-tab ${rightTab === "analytics" ? "active" : ""}`}
+                onClick={() => setRightTab("analytics")}
+              >
+                Analytics
+              </button>
+            </div>
+
+            {activeMeta && (
+              <span
                 style={{
-                  padding: "14px 16px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 12,
+                  fontSize: 11,
+                  fontFamily: "var(--font-mono)",
+                  color: "var(--text-muted)",
+                  whiteSpace: "nowrap"
                 }}
               >
-                <div>
-              <div className="detail-section-label">Breadcrumb</div>
-              {!lineage || !traceId ? (
-                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  —
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  {buildLineageBreadcrumb(lineage, traceId).map((id) => (
-                    <button
-                      key={id}
-                      className="btn"
-                      disabled={id === traceId}
-                      onClick={() => setTraceId(id)}
-                      style={{
-                        fontFamily: "'JetBrains Mono', monospace",
-                        maxWidth: 150,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                      title={id}
-                    >
-                      {id.slice(0, 14)}…
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <div className="detail-section-label">Siblings</div>
-              {!lineage || !traceId ? (
-                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  —
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  {listSiblingTraceIds(lineage, traceId).length === 0 ? (
-                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                      None
-                    </div>
-                  ) : (
-                    listSiblingTraceIds(lineage, traceId).map((id) => (
-                      <button
-                        key={id}
-                        className="btn"
-                        onClick={() => setTraceId(id)}
-                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                        title={id}
-                      >
-                        {id}
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <div className="detail-section-label">Derived From</div>
-              {!activeMeta?.derivedFrom ? (
-                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  —
-                </div>
-              ) : (
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: "var(--text-secondary)",
-                    fontFamily: "'JetBrains Mono', monospace",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 6,
-                  }}
-                >
-                  <div>base: {activeMeta.derivedFrom.baseTraceId}</div>
-                  <div>forkSpan: {activeMeta.derivedFrom.forkedFromSpanId}</div>
-                </div>
-              )}
-            </div>
-
-            {/* T032: Diff compare UI */}
-            <div>
-              <div className="detail-section-label">Compare with</div>
-              {!traceId ? (
-                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  —
-                </div>
-              ) : (
-                (() => {
-                  // Show lineage siblings first; fall back to all other traces
-                  const lineageOptions = lineage
-                    ? lineage.nodes.filter((n) => n.traceId !== traceId)
-                    : [];
-                  const allOtherOptions = traces.filter(
-                    (t) => t.traceId !== traceId,
-                  );
-                  const useOptions =
-                    lineageOptions.length > 0
-                      ? lineageOptions.map((n) => ({ traceId: n.traceId }))
-                      : allOtherOptions;
-                  return (
-                    <>
-                      {lineageOptions.length === 0 &&
-                        allOtherOptions.length > 0 && (
-                          <div
-                            style={{
-                              fontSize: 10,
-                              color: "var(--text-muted)",
-                              marginBottom: 6,
-                              fontStyle: "italic",
-                            }}
-                          >
-                            No forks yet — comparing against any trace
-                          </div>
-                        )}
-                      {useOptions.length === 0 ? (
-                        <div
-                          style={{ fontSize: 12, color: "var(--text-muted)" }}
-                        >
-                          No other traces. Run demo first.
-                        </div>
-                      ) : (
-                        <div
-                          style={{
-                            display: "flex",
-                            gap: 8,
-                            alignItems: "center",
-                          }}
-                        >
-                          <select
-                            id="diff-compare-select"
-                            className="trace-select"
-                            value={compareTargetId}
-                            onChange={(e) => setCompareTargetId(e.target.value)}
-                            style={{ fontSize: 11 }}
-                          >
-                            <option value="">— pick a branch —</option>
-                            {useOptions.map((n) => (
-                              <option key={n.traceId} value={n.traceId}>
-                                {n.traceId.slice(0, 18)}…
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            className="btn btn-accent"
-                            disabled={!compareTargetId}
-                            onClick={() => loadDiff(compareTargetId)}
-                            style={{ fontSize: 11, padding: "4px 10px" }}
-                          >
-                            Diff
-                          </button>
-                          {diffResult && (
-                            <button
-                              className="btn"
-                              onClick={() => setDiffResult(null)}
-                              style={{ fontSize: 11 }}
-                            >
-                              ✕
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  );
-                })()
-              )}
-              {diffResult && (
-                <div
-                  style={{
-                    marginTop: 10,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                    background: "rgba(99,130,255,0.04)",
-                    border: "1px solid var(--border-subtle)",
-                    borderRadius: 6,
-                    padding: "8px 10px",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 11, fontWeight: 600, color: diffResult.changed.length === 0 ? "#4ade80" : "var(--text-primary)" }}>
-                      {diffResult.changed.length === 0
-                        ? "✓ Identical Traces"
-                        : `${diffResult.changed.length} span change${diffResult.changed.length !== 1 ? "s" : ""}`}
-                    </span>
-                    {diffResult.divergence?.forkPointSpanId && (
-                      <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
-                        Diverges at {diffResult.divergence.forkPointSpanId.slice(0, 8)}…
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Config Diff Strip + Copy SDK Config (when inferenceOverrides changed params) */}
-                  <ConfigDiffStrip diffResult={diffResult} />
-
-                  {/* Token & Duration Deltas */}
-                  {diffResult.statsDelta && (
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                      <div style={{ background: "rgba(255,255,255,0.03)", padding: "4px 6px", borderRadius: 4 }}>
-                        <div style={{ fontSize: 9, color: "var(--text-muted)", textTransform: "uppercase" }}>Tokens Delta</div>
-                        <div style={{
-                          fontSize: 12,
-                          fontWeight: 700,
-                          fontFamily: "var(--font-mono)",
-                          color: diffResult.statsDelta.totalTokensDelta < 0 ? "#4ade80" : diffResult.statsDelta.totalTokensDelta > 0 ? "#f87171" : "var(--text-secondary)",
-                        }}>
-                          {diffResult.statsDelta.totalTokensDelta > 0 ? `+${diffResult.statsDelta.totalTokensDelta}` : diffResult.statsDelta.totalTokensDelta}
-                        </div>
-                      </div>
-                      <div style={{ background: "rgba(255,255,255,0.03)", padding: "4px 6px", borderRadius: 4 }}>
-                        <div style={{ fontSize: 9, color: "var(--text-muted)", textTransform: "uppercase" }}>Duration Delta</div>
-                        <div style={{
-                          fontSize: 12,
-                          fontWeight: 700,
-                          fontFamily: "var(--font-mono)",
-                          color: diffResult.statsDelta.durationDeltaMs < 0 ? "#4ade80" : "var(--text-secondary)",
-                        }}>
-                          {diffResult.statsDelta.durationDeltaMs > 0
-                            ? `+${(diffResult.statsDelta.durationDeltaMs / 1000).toFixed(2)}s`
-                            : `${(diffResult.statsDelta.durationDeltaMs / 1000).toFixed(2)}s`}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Loop resolution pill */}
-                  {diffResult.loopDelta && diffResult.loopDelta.resolved && (
-                    <div style={{ fontSize: 10, color: "#4ade80", background: "rgba(34,197,94,0.1)", padding: "3px 6px", borderRadius: 4, display: "flex", alignItems: "center", gap: 4 }}>
-                      <CheckIcon size={12} color="#4ade80" />
-                      <span>{diffResult.loopDelta.aLoopCount} loop{diffResult.loopDelta.aLoopCount > 1 ? "s" : ""} resolved in this run!</span>
-                    </div>
-                  )}
-                  {diffResult.loopDelta && diffResult.loopDelta.bLoopCount > diffResult.loopDelta.aLoopCount && (
-                    <div style={{ fontSize: 10, color: "#f87171", background: "rgba(239,68,68,0.1)", padding: "3px 6px", borderRadius: 4, display: "flex", alignItems: "center", gap: 4 }}>
-                      <AlertTriangleIcon size={12} color="#f87171" />
-                      <span>Introduced {diffResult.loopDelta.bLoopCount - diffResult.loopDelta.aLoopCount} new loop(s)</span>
-                    </div>
-                  )}
-
-                  {comparePair && (
-                    <button
-                      type="button"
-                      className="btn btn-accent"
-                      onClick={() => setCompareModalOpen(true)}
-                      style={{ fontSize: 11, padding: "5px 10px", width: "100%", justifyContent: "center" }}
-                    >
-                      ⑂ Open Visual Compare (Side-by-Side)
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-          </div>
+                {activeMeta.eventCount} events
+              </span>
+            )}
           </div>
 
-          {/* T016: Analytics panel */}
-          <div 
-            className="side-header hover:bg-bg-hover transition-colors" 
-            style={{ cursor: "pointer", userSelect: "none", borderTop: "1px solid var(--border-subtle)" }} 
-            onClick={() => setAnalyticsOpen(!analyticsOpen)}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <span className="side-title">Analytics</span>
-              <span style={{ fontSize: "10px", color: "var(--text-muted)", transition: "transform 0.3s", transform: analyticsOpen ? "rotate(180deg)" : "rotate(0deg)" }}>▼</span>
-            </div>
-          </div>
-          <div
-            className={`accordion-content ${analyticsOpen ? "open" : ""}`}
-            style={{ borderBottom: analyticsOpen ? "1px solid var(--border-subtle)" : "none" }}
-          >
-            <div className="accordion-inner">
-              <TraceAnalyticsPanel 
-                stats={traceStats} 
+          {rightTab === "inspector" ? (
+            renderDetail()
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column" }}>
+              <TraceAnalyticsPanel
+                stats={traceStats}
+                events={events}
+                analysis={analysis}
                 routingSummary={analysis?.routingSummary}
                 toolIntegrity={analysis?.toolIntegrity}
                 parentTraceId={activeMeta?.derivedFrom?.baseTraceId ?? activeMeta?.replayRun?.sourceTraceId ?? null}
@@ -2112,131 +1752,312 @@ export default function App() {
                 }}
                 onSelectSpan={(spanId) => {
                   const ev = events.find((item) => item.spanId === spanId);
-                  if (ev) setSelected({ event: ev });
+                  if (ev) selectSpan(ev);
                 }}
-                loading={statsLoading} 
+                loading={statsLoading}
               />
-            </div>
-          </div>
 
-          {/* T044: Loop warnings panel */}
-          <div 
-            className="side-header hover:bg-bg-hover transition-colors" 
-            style={{ cursor: "pointer", userSelect: "none", borderTop: "1px solid var(--border-subtle)" }} 
-            onClick={() => setLoopWarningsOpen(!loopWarningsOpen)}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%" }}>
-              <span className="side-title">Loop Warnings</span>
-              {analysis && analysis.loops.length > 0 && (
-                <button
-                  className="btn"
-                  onClick={(e) => { e.stopPropagation(); jumpToFirstLoop(); }}
-                  style={{ fontSize: 11, marginLeft: "auto", marginRight: 8 }}
-                >
-                  Jump to first
-                </button>
-              )}
-              <span style={{ fontSize: "10px", color: "var(--text-muted)", transition: "transform 0.3s", transform: loopWarningsOpen ? "rotate(180deg)" : "rotate(0deg)" }}>▼</span>
-            </div>
-          </div>
-          <div
-            className={`accordion-content ${loopWarningsOpen ? "open" : ""}`}
-            style={{ borderBottom: loopWarningsOpen ? "1px solid var(--border-subtle)" : "none" }}
-          >
-            <div className="accordion-inner">
-            {!analysis || analysis.loops.length === 0 ? (
-              <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "14px 16px" }}>
-                No loop warnings detected
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "14px 16px" }}>
-                {analysis.loops.map((w, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      background: "rgba(139,92,246,0.08)",
-                      border: "1px solid rgba(139,92,246,0.25)",
-                      borderRadius: 6,
-                      padding: "8px 10px",
-                      fontSize: 11,
-                    }}
+              {/* Collapsible Lineage & Diff Compare */}
+              <div
+                className="side-header hover:bg-bg-hover transition-colors"
+                style={{ cursor: "pointer", userSelect: "none", borderTop: "1px solid var(--border-subtle)" }}
+                onClick={() => setLineageOpen(!lineageOpen)}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span className="side-title">Lineage &amp; Compare</span>
+                  <span style={{ fontSize: "10px", color: "var(--text-muted)", transition: "transform 0.3s", transform: lineageOpen ? "rotate(180deg)" : "rotate(0deg)" }}>▼</span>
+                </div>
+                {forkPointSpanId && (
+                  <button
+                    className="btn"
+                    onClick={(e) => { e.stopPropagation(); jumpToForkPoint(); }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        gap: 6,
-                        alignItems: "center",
-                        marginBottom: 4,
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: 9,
-                          padding: "2px 6px",
-                          borderRadius: 3,
-                          background:
-                            w.severity === "high"
-                              ? "rgba(239,68,68,0.2)"
-                              : w.severity === "medium"
-                                ? "rgba(245,158,11,0.2)"
-                                : "rgba(139,92,246,0.2)",
-                          color:
-                            w.severity === "high"
-                              ? "#ef4444"
-                              : w.severity === "medium"
-                                ? "#f59e0b"
-                                : "#8b5cf6",
-                          fontWeight: 600,
-                          textTransform: "uppercase",
-                          letterSpacing: "0.05em",
-                        }}
-                      >
-                        {w.severity}
-                      </span>
-                      <span
-                        style={{ color: "rgba(148,163,184,0.7)", fontSize: 9 }}
-                      >
-                        {w.kind}
-                      </span>
+                    Jump to fork
+                  </button>
+                )}
+              </div>
+              <div
+                className={`accordion-content ${lineageOpen ? "open" : ""}`}
+                style={{ borderBottom: lineageOpen ? "1px solid var(--border-subtle)" : "none" }}
+              >
+                <div className="accordion-inner">
+                  <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
+                    <div>
+                      <div className="detail-section-label">Breadcrumb</div>
+                      {!lineage || !traceId ? (
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>—</div>
+                      ) : (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          {buildLineageBreadcrumb(lineage, traceId).map((id) => (
+                            <button
+                              key={id}
+                              className="btn"
+                              disabled={id === traceId}
+                              onClick={() => setTraceId(id)}
+                              style={{
+                                fontFamily: "var(--font-mono)",
+                                maxWidth: 150,
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                              }}
+                              title={id}
+                            >
+                              {id.slice(0, 14)}…
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <div
-                      style={{
-                        color: "var(--text-secondary)",
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      {w.reason}
+
+                    <div>
+                      <div className="detail-section-label">Siblings</div>
+                      {!lineage || !traceId ? (
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>—</div>
+                      ) : (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          {listSiblingTraceIds(lineage, traceId).length === 0 ? (
+                            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>None</div>
+                          ) : (
+                            listSiblingTraceIds(lineage, traceId).map((id) => (
+                              <button
+                                key={id}
+                                className="btn"
+                                onClick={() => setTraceId(id)}
+                                style={{ fontFamily: "var(--font-mono)" }}
+                                title={id}
+                              >
+                                {id}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div
-                      style={{
-                        marginTop: 4,
-                        color: "rgba(148,163,184,0.5)",
-                        fontSize: 9,
-                      }}
-                    >
-                      {w.spanIds.length} span{w.spanIds.length !== 1 ? "s" : ""}
+
+                    <div>
+                      <div className="detail-section-label">Derived From</div>
+                      {!activeMeta?.derivedFrom ? (
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>—</div>
+                      ) : (
+                        <div style={{ fontSize: 12, color: "var(--text-secondary)", fontFamily: "var(--font-mono)", display: "flex", flexDirection: "column", gap: 6 }}>
+                          <div>base: {activeMeta.derivedFrom.baseTraceId}</div>
+                          <div>forkSpan: {activeMeta.derivedFrom.forkedFromSpanId}</div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="detail-section-label">Compare with</div>
+                      {!traceId ? (
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>—</div>
+                      ) : (() => {
+                        const lineageOptions = lineage ? lineage.nodes.filter((n) => n.traceId !== traceId) : [];
+                        const allOtherOptions = traces.filter((t) => t.traceId !== traceId);
+                        const useOptions = lineageOptions.length > 0 ? lineageOptions.map((n) => ({ traceId: n.traceId })) : allOtherOptions;
+                        return (
+                          <>
+                            {lineageOptions.length === 0 && allOtherOptions.length > 0 && (
+                              <div style={{ fontSize: 10, color: "var(--text-muted)", marginBottom: 6, fontStyle: "italic" }}>
+                                No forks yet — comparing against any trace
+                              </div>
+                            )}
+                            {useOptions.length === 0 ? (
+                              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>No other traces.</div>
+                            ) : (
+                              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                                <select
+                                  id="diff-compare-select"
+                                  className="trace-select"
+                                  value={compareTargetId}
+                                  onChange={(e) => setCompareTargetId(e.target.value)}
+                                  style={{ fontSize: 11, minWidth: 0, flex: 1 }}
+                                >
+                                  <option value="">— pick a branch —</option>
+                                  {useOptions.map((n) => (
+                                    <option key={n.traceId} value={n.traceId}>
+                                      {n.traceId.slice(0, 18)}…
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  className="btn btn-accent"
+                                  disabled={!compareTargetId}
+                                  onClick={() => loadDiff(compareTargetId)}
+                                  style={{ fontSize: 11, padding: "4px 10px" }}
+                                >
+                                  Diff
+                                </button>
+                                {diffResult && (
+                                  <button className="btn" onClick={() => setDiffResult(null)} style={{ fontSize: 11 }}>
+                                    ✕
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                      {diffResult && (
+                        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8, background: "var(--bg-base)", border: "1px solid var(--border-subtle)", borderRadius: 6, padding: "8px 10px" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <span style={{ fontSize: 11, fontWeight: 600, color: diffResult.changed.length === 0 ? "var(--signal-cached)" : "var(--text-primary)" }}>
+                              {diffResult.changed.length === 0
+                                ? "✓ Identical Traces"
+                                : `${diffResult.changed.length} span change${diffResult.changed.length !== 1 ? "s" : ""}`}
+                            </span>
+                            {diffResult.divergence?.forkPointSpanId && (
+                              <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
+                                Diverges at {diffResult.divergence.forkPointSpanId.slice(0, 8)}…
+                              </span>
+                            )}
+                          </div>
+
+                          <ConfigDiffStrip diffResult={diffResult} />
+
+                          {diffResult.statsDelta && (
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                              <div style={{ background: "var(--bg-surface)", border: "1px solid var(--border-hairline)", padding: "5px 8px", borderRadius: 4 }}>
+                                <div style={{ fontSize: 9, color: "var(--text-muted)", textTransform: "uppercase" }}>Tokens Delta</div>
+                                <div style={{
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  fontFamily: "var(--font-mono)",
+                                  fontVariantNumeric: "tabular-nums",
+                                  color: diffResult.statsDelta.totalTokensDelta < 0 ? "var(--signal-cached)" : diffResult.statsDelta.totalTokensDelta > 0 ? "var(--signal-error)" : "var(--text-secondary)",
+                                }}>
+                                  {diffResult.statsDelta.totalTokensDelta > 0 ? `+${diffResult.statsDelta.totalTokensDelta}` : diffResult.statsDelta.totalTokensDelta}
+                                </div>
+                              </div>
+                              <div style={{ background: "var(--bg-surface)", border: "1px solid var(--border-hairline)", padding: "5px 8px", borderRadius: 4 }}>
+                                <div style={{ fontSize: 9, color: "var(--text-muted)", textTransform: "uppercase" }}>Duration Delta</div>
+                                <div style={{
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  fontFamily: "var(--font-mono)",
+                                  fontVariantNumeric: "tabular-nums",
+                                  color: diffResult.statsDelta.durationDeltaMs < 0 ? "var(--signal-cached)" : "var(--text-secondary)",
+                                }}>
+                                  {diffResult.statsDelta.durationDeltaMs > 0
+                                    ? `+${(diffResult.statsDelta.durationDeltaMs / 1000).toFixed(2)}s`
+                                    : `${(diffResult.statsDelta.durationDeltaMs / 1000).toFixed(2)}s`}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {diffResult.loopDelta && diffResult.loopDelta.resolved && (
+                            <div style={{ fontSize: 10, color: "var(--signal-cached)", background: "rgba(16,185,129,0.1)", padding: "3px 6px", borderRadius: 4, display: "flex", alignItems: "center", gap: 4 }}>
+                              <CheckIcon size={12} color="var(--signal-cached)" />
+                              <span>{diffResult.loopDelta.aLoopCount} loop{diffResult.loopDelta.aLoopCount > 1 ? "s" : ""} resolved in this run!</span>
+                            </div>
+                          )}
+                          {diffResult.loopDelta && diffResult.loopDelta.bLoopCount > diffResult.loopDelta.aLoopCount && (
+                            <div style={{ fontSize: 10, color: "var(--signal-error)", background: "rgba(239,68,68,0.1)", padding: "3px 6px", borderRadius: 4, display: "flex", alignItems: "center", gap: 4 }}>
+                              <AlertTriangleIcon size={12} color="var(--signal-error)" />
+                              <span>Introduced {diffResult.loopDelta.bLoopCount - diffResult.loopDelta.aLoopCount} new loop(s)</span>
+                            </div>
+                          )}
+
+                          {comparePair && (
+                            <button
+                              type="button"
+                              className="btn btn-accent"
+                              onClick={() => setCompareModalOpen(true)}
+                              style={{ fontSize: 11, padding: "5px 10px", width: "100%", justifyContent: "center" }}
+                            >
+                              ⑂ Open Visual Compare (Side-by-Side)
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
-                ))}
+                </div>
               </div>
-            )}
-            </div>
-          </div>
 
-          <div className="side-header">
-            <span className="side-title">Inspector</span>
-            {activeMeta && (
-              <div className="trace-meta-row">
-                <span className="trace-stat">
-                  <span className="trace-stat-num">
-                    {activeMeta.eventCount}
-                  </span>{" "}
-                  events
-                </span>
+              {/* Loop warnings panel */}
+              <div
+                className="side-header hover:bg-bg-hover transition-colors"
+                style={{ cursor: "pointer", userSelect: "none", borderTop: "1px solid var(--border-subtle)" }}
+                onClick={() => setLoopWarningsOpen(!loopWarningsOpen)}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%" }}>
+                  <span className="side-title">Loop Warnings</span>
+                  {analysis && analysis.loops.length > 0 && (
+                    <button
+                      className="btn"
+                      onClick={(e) => { e.stopPropagation(); jumpToFirstLoop(); }}
+                      style={{ fontSize: 11, marginLeft: "auto", marginRight: 8 }}
+                    >
+                      Jump to first
+                    </button>
+                  )}
+                  <span style={{ fontSize: "10px", color: "var(--text-muted)", transition: "transform 0.3s", transform: loopWarningsOpen ? "rotate(180deg)" : "rotate(0deg)" }}>▼</span>
+                </div>
               </div>
-            )}
-          </div>
-          {renderDetail()}
+              <div
+                className={`accordion-content ${loopWarningsOpen ? "open" : ""}`}
+                style={{ borderBottom: loopWarningsOpen ? "1px solid var(--border-subtle)" : "none" }}
+              >
+                <div className="accordion-inner">
+                  {!analysis || analysis.loops.length === 0 ? (
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "14px 16px" }}>
+                      No loop warnings detected
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "14px 16px" }}>
+                      {analysis.loops.map((w, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            background: "var(--bg-surface)",
+                            border: "1px solid rgba(239, 68, 68, 0.35)",
+                            borderRadius: 6,
+                            padding: "8px 10px",
+                            fontSize: 11,
+                          }}
+                        >
+                          <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 4 }}>
+                            <span
+                              style={{
+                                fontSize: 9,
+                                padding: "1px 5px",
+                                borderRadius: 4,
+                                fontFamily: "var(--font-mono)",
+                                background:
+                                  w.severity === "high"
+                                    ? "rgba(239,68,68,0.14)"
+                                    : w.severity === "medium"
+                                    ? "rgba(245,158,11,0.14)"
+                                    : "var(--bg-panel)",
+                                color:
+                                  w.severity === "high"
+                                    ? "var(--signal-error)"
+                                    : w.severity === "medium"
+                                    ? "var(--signal-fork)"
+                                    : "var(--text-secondary)",
+                                fontWeight: 600,
+                                textTransform: "uppercase",
+                                letterSpacing: "0.05em",
+                              }}
+                            >
+                              {w.severity}
+                            </span>
+                            <span style={{ color: "var(--text-muted)", fontSize: 9.5, fontFamily: "var(--font-mono)" }}>{w.kind}</span>
+                          </div>
+                          <div style={{ color: "var(--text-secondary)", lineHeight: 1.4 }}>{w.reason}</div>
+                          <div style={{ marginTop: 4, color: "var(--text-muted)", fontSize: 9 }}>
+                            {w.spanIds.length} span{w.spanIds.length !== 1 ? "s" : ""}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </aside>
       </main>
       )}

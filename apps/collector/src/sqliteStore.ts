@@ -159,7 +159,14 @@ export class SqliteTraceStore {
         MAX(occurred_at) as updated_at, 
         COUNT(*) as event_count,
         MAX(project_id) as project_id,
-        MAX(environment) as environment
+        MAX(environment) as environment,
+        SUM(COALESCE(usage_total_tokens, 0)) as total_tokens,
+        SUM(CASE WHEN replay_source = 'cache' THEN COALESCE(usage_total_tokens, 0) ELSE 0 END) as explicit_cached_tokens,
+        SUM(CASE WHEN replay_source = 'live' THEN COALESCE(usage_total_tokens, 0) ELSE 0 END) as explicit_live_tokens,
+        SUM(COALESCE(usage_cached_tokens, 0)) as kv_cached_tokens,
+        SUM(COALESCE(duration_ms, 0)) as sum_duration_ms,
+        MAX(model_name) as primary_model,
+        SUM(CASE WHEN kind = 'error' OR json_extract(event_data, '$.status') = 'error' THEN 1 ELSE 0 END) as event_error_count
       FROM events
     `;
 
@@ -205,7 +212,7 @@ export class SqliteTraceStore {
 
       const runRow = this.db
         .prepare(
-          "SELECT run_id, mode, cassette_run_id, parent_trace_id FROM replay_runs WHERE trace_id = ? ORDER BY created_at DESC LIMIT 1"
+          "SELECT run_id, mode, status, cassette_run_id, parent_trace_id FROM replay_runs WHERE trace_id = ? ORDER BY created_at DESC LIMIT 1"
         )
         .get(r.trace_id) as any;
 
@@ -213,6 +220,40 @@ export class SqliteTraceStore {
       const forkedFromSpanId = (derivation?.forked_from_span_id && derivation.forked_from_span_id.length > 0)
         ? derivation.forked_from_span_id
         : (parentTraceId ? "root" : undefined);
+
+      const isTombstone = r.span_id === "tombstone";
+      let loopCount = 0;
+      if (!isTombstone && r.event_count >= 3) {
+        try {
+          const evRows = this.db
+            .prepare("SELECT event_data FROM events WHERE trace_id = ? ORDER BY id ASC")
+            .all(r.trace_id) as any[];
+          const evs = evRows.map((er) => JSON.parse(er.event_data) as TraceEvent);
+          loopCount = analyzeTraceEvents(evs).loops.length;
+        } catch {
+          loopCount = 0;
+        }
+      }
+
+      const mode = runRow?.mode ?? (parentTraceId ? "fork" : "record");
+      const totalTokens = Number(r.total_tokens ?? 0);
+      const explicitCached = Number(r.explicit_cached_tokens ?? 0);
+      const explicitLive = Number(r.explicit_live_tokens ?? 0);
+      const kvCached = Number(r.kv_cached_tokens ?? 0);
+      let cachedTokens = kvCached;
+      if (mode === "replay") {
+        cachedTokens = Math.max(cachedTokens, Math.max(0, totalTokens - explicitLive));
+      } else if (mode === "fork") {
+        cachedTokens = Math.max(cachedTokens, explicitCached);
+      }
+
+      const wallClockMs = Math.max(
+        0,
+        new Date(r.updated_at).getTime() - new Date(r.created_at).getTime()
+      );
+      const sumDurationMs = Number(r.sum_duration_ms ?? 0);
+      const errorCount =
+        Number(r.event_error_count ?? 0) + (runRow?.status === "failed" ? 1 : 0);
 
       return {
         traceId: r.trace_id,
@@ -240,7 +281,20 @@ export class SqliteTraceStore {
           : {}),
         ...(r.project_id ? { projectId: r.project_id } : {}),
         ...(r.environment ? { environment: r.environment } : {}),
-        ...(r.span_id === 'tombstone' ? { isDeleted: true } : {})
+        ...(isTombstone ? { isDeleted: true } : {}),
+        ...(!isTombstone
+          ? {
+              summary: {
+                errorCount,
+                loopCount,
+                totalTokens,
+                cachedTokens,
+                totalDurationMs: sumDurationMs > 0 ? sumDurationMs : wallClockMs,
+                wallClockMs,
+                ...(r.primary_model ? { primaryModel: String(r.primary_model) } : {})
+              }
+            }
+          : {})
       };
     });
 

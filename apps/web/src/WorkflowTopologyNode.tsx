@@ -19,53 +19,14 @@ const KIND_CONFIG: Record<
   {
     IconComponent: React.ComponentType<{ size?: number; color?: string }>;
     label: string;
-    bg: string;
-    border: string;
-    color: string;
   }
 > = {
-  agent: {
-    IconComponent: AgentIcon,
-    label: "AGENT",
-    bg: "rgba(99, 102, 241, 0.16)",
-    border: "rgba(99, 102, 241, 0.45)",
-    color: "#818cf8"
-  },
-  tool: {
-    IconComponent: ToolIcon,
-    label: "TOOL",
-    bg: "rgba(245, 158, 11, 0.16)",
-    border: "rgba(245, 158, 11, 0.45)",
-    color: "#fbbf24"
-  },
-  retriever: {
-    IconComponent: RetrieverIcon,
-    label: "RETRIEVER",
-    bg: "rgba(6, 182, 212, 0.16)",
-    border: "rgba(6, 182, 212, 0.45)",
-    color: "#22d3ee"
-  },
-  llm: {
-    IconComponent: ModelIcon,
-    label: "MODEL",
-    bg: "rgba(236, 72, 153, 0.16)",
-    border: "rgba(236, 72, 153, 0.45)",
-    color: "#f472b6"
-  },
-  checkpoint: {
-    IconComponent: CheckpointIcon,
-    label: "CHECKPOINT",
-    bg: "rgba(168, 85, 247, 0.16)",
-    border: "rgba(168, 85, 247, 0.45)",
-    color: "#c084fc"
-  },
-  state: {
-    IconComponent: StateIcon,
-    label: "STATE",
-    bg: "rgba(148, 163, 184, 0.16)",
-    border: "rgba(148, 163, 184, 0.45)",
-    color: "#94a3b8"
-  }
+  agent: { IconComponent: AgentIcon, label: "AGENT" },
+  tool: { IconComponent: ToolIcon, label: "TOOL" },
+  retriever: { IconComponent: RetrieverIcon, label: "RETRIEVER" },
+  llm: { IconComponent: ModelIcon, label: "MODEL" },
+  checkpoint: { IconComponent: CheckpointIcon, label: "CHECKPOINT" },
+  state: { IconComponent: StateIcon, label: "STATE" }
 };
 
 export const WorkflowTopologyNode = memo(function WorkflowTopologyNode({
@@ -79,143 +40,89 @@ export const WorkflowTopologyNode = memo(function WorkflowTopologyNode({
   const isDimmed = Boolean(data.isDimmed);
   const isHighlighted = Boolean(data.isHighlighted);
 
+  const borderColor = hasError
+    ? "var(--signal-error)"
+    : isSelected || isHighlighted
+    ? "var(--signal-fork)"
+    : "var(--border-hairline)";
+
   return (
     <div
       style={{
         width: 240,
-        minHeight: 104,
-        borderRadius: "10px",
-        background: isSelected
-          ? "#1e293b"
-          : "#181b26",
-        backdropFilter: "blur(14px)",
-        border: hasError
-          ? "2px solid #ef4444"
-          : isSelected
-          ? "2px solid #38bdf8"
-          : isHighlighted
-          ? "1.5px solid #14b8a6"
-          : isMultiRun
-          ? "1.5px solid rgba(168, 85, 247, 0.55)"
-          : "1.5px solid rgba(255, 255, 255, 0.16)",
-        boxShadow: hasError
-          ? "0 0 24px rgba(239, 68, 68, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5)"
-          : isSelected
-          ? "0 0 26px rgba(56, 189, 248, 0.45), 0 8px 24px rgba(0, 0, 0, 0.5)"
-          : isHighlighted
-          ? "0 0 18px rgba(20, 184, 166, 0.35), 0 8px 24px rgba(0, 0, 0, 0.5)"
-          : isMultiRun
-          ? "0 6px 20px rgba(168, 85, 247, 0.22), 0 8px 20px rgba(0, 0, 0, 0.4)"
-          : "0 8px 24px rgba(0, 0, 0, 0.45)",
-        opacity: isDimmed ? 0.48 : 1,
-        filter: isDimmed ? "grayscale(35%)" : "none",
-        padding: "10px 14px 12px 14px",
+        minHeight: 96,
+        borderRadius: "8px",
+        background: "var(--bg-surface)",
+        border: `1px solid ${borderColor}`,
+        boxShadow: "var(--shadow-sm)",
+        opacity: isDimmed ? 0.45 : 1,
+        padding: "10px 12px",
         display: "flex",
         flexDirection: "column",
         gap: "8px",
         cursor: "pointer",
-        transition: "all 0.18s cubic-bezier(0.4, 0, 0.2, 1)",
-        color: "#f8fafc",
+        transition: "border-color 0.15s ease, opacity 0.15s ease",
+        color: "var(--text-primary)",
+        fontFamily: "var(--font-sans)",
         position: "relative",
         overflow: "visible"
       }}
     >
-      {/* 4 Handles for all directional connections */}
       <Handle
         id="target-top"
         type="target"
         position={Position.Top}
-        style={{
-          background: "#38bdf8",
-          width: 7,
-          height: 7,
-          border: "2px solid #0f172a",
-          top: -4
-        }}
+        style={{ background: "var(--border-strong)", width: 6, height: 6, border: "none", top: -3 }}
       />
       <Handle
         id="target-left"
         type="target"
         position={Position.Left}
-        style={{
-          background: "#38bdf8",
-          width: 7,
-          height: 7,
-          border: "2px solid #0f172a",
-          left: -4
-        }}
+        style={{ background: "var(--border-strong)", width: 6, height: 6, border: "none", left: -3 }}
       />
       <Handle
         id="source-right"
         type="source"
         position={Position.Right}
-        style={{
-          background: "#14b8a6",
-          width: 7,
-          height: 7,
-          border: "2px solid #0f172a",
-          right: -4
-        }}
+        style={{ background: "var(--border-strong)", width: 6, height: 6, border: "none", right: -3 }}
       />
       <Handle
         id="source-bottom"
         type="source"
         position={Position.Bottom}
-        style={{
-          background: "#14b8a6",
-          width: 7,
-          height: 7,
-          border: "2px solid #0f172a",
-          bottom: -4
-        }}
+        style={{ background: "var(--border-strong)", width: 6, height: 6, border: "none", bottom: -3 }}
       />
 
-      {/* Top Illuminated Accent Stripe */}
-      <div
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 10,
-          right: 10,
-          height: 2.5,
-          borderRadius: "0 0 4px 4px",
-          background: config.color,
-          boxShadow: `0 0 10px ${config.color}`,
-          opacity: 0.85
-        }}
-      />
-
-      {/* Trajectory Step Badge (in Path View) */}
+      {/* Trajectory Step Badge */}
       {data.stepNumber && (
         <div
           style={{
             position: "absolute",
             top: -9,
-            left: 12,
-            background: "#090d16",
-            border: "1px solid rgba(56, 189, 248, 0.5)",
+            left: 10,
+            background: "var(--bg-panel)",
+            border: "1px solid var(--border-strong)",
             borderRadius: "4px",
             padding: "1px 6px",
             fontSize: "9px",
-            fontFamily: "var(--font-mono, monospace)",
-            fontWeight: 800,
-            color: "#38bdf8",
-            letterSpacing: "0.06em",
-            boxShadow: "0 2px 6px rgba(0, 0, 0, 0.4)"
+            fontFamily: "var(--font-mono)",
+            fontVariantNumeric: "tabular-nums",
+            fontWeight: 700,
+            color: "var(--signal-fork)",
+            letterSpacing: "0.05em"
           }}
         >
           STEP #{data.stepNumber < 10 ? `0${data.stepNumber}` : data.stepNumber}
         </div>
       )}
 
-      {/* Header: Icon Box + Name + Kind badge */}
+      {/* Header: Monochrome Icon Box + Name + Kind badge */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
-          marginTop: data.stepNumber ? 2 : 2
+          gap: 8
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -224,26 +131,25 @@ export const WorkflowTopologyNode = memo(function WorkflowTopologyNode({
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              width: 24,
-              height: 24,
-              borderRadius: "6px",
-              background: config.bg,
-              border: `1px solid ${config.border}`,
-              color: config.color,
+              width: 22,
+              height: 22,
+              borderRadius: "5px",
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-hairline)",
+              color: hasError ? "var(--signal-error)" : "var(--text-secondary)",
               flexShrink: 0
             }}
           >
-            <Icon size={13} color={config.color} />
+            <Icon size={12} color="currentColor" />
           </div>
           <span
             style={{
-              fontWeight: 700,
-              fontSize: "13.5px",
+              fontWeight: 600,
+              fontSize: "12.5px",
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
-              letterSpacing: "-0.01em",
-              color: "#ffffff"
+              color: "var(--text-primary)"
             }}
             title={data.label}
           >
@@ -253,13 +159,14 @@ export const WorkflowTopologyNode = memo(function WorkflowTopologyNode({
         <span
           style={{
             fontSize: "9px",
-            fontWeight: 800,
-            letterSpacing: "0.05em",
-            padding: "2px 6px",
+            fontWeight: 600,
+            fontFamily: "var(--font-mono)",
+            letterSpacing: "0.04em",
+            padding: "1px 5px",
             borderRadius: "4px",
-            background: config.bg,
-            border: `1px solid ${config.border}`,
-            color: config.color,
+            background: "var(--bg-panel)",
+            border: "1px solid var(--border-hairline)",
+            color: "var(--text-muted)",
             flexShrink: 0
           }}
         >
@@ -267,7 +174,7 @@ export const WorkflowTopologyNode = memo(function WorkflowTopologyNode({
         </span>
       </div>
 
-      {/* Metrics Row: Invocations count + Avg duration + Status */}
+      {/* Metrics Row */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <div
@@ -275,18 +182,19 @@ export const WorkflowTopologyNode = memo(function WorkflowTopologyNode({
               display: "flex",
               alignItems: "center",
               gap: 4,
-              fontSize: "10.5px",
-              fontWeight: 700,
-              fontFamily: "var(--font-mono, monospace)",
-              padding: "2px 7px",
+              fontSize: "10px",
+              fontWeight: 600,
+              fontFamily: "var(--font-mono)",
+              fontVariantNumeric: "tabular-nums",
+              padding: "2px 6px",
               borderRadius: "4px",
-              background: isMultiRun ? "rgba(168, 85, 247, 0.22)" : "rgba(255, 255, 255, 0.08)",
-              color: isMultiRun ? "#d8b4fe" : "#cbd5e1",
-              border: isMultiRun ? "1px solid rgba(168, 85, 247, 0.4)" : "1px solid rgba(255, 255, 255, 0.08)"
+              background: "var(--bg-panel)",
+              color: isMultiRun ? "var(--signal-fork)" : "var(--text-secondary)",
+              border: `1px solid ${isMultiRun ? "rgba(245,158,11,0.35)" : "var(--border-hairline)"}`
             }}
             title={`${data.invocations} executions in this workflow`}
           >
-            {isMultiRun && <LoopIcon size={10} color="#d8b4fe" />}
+            {isMultiRun && <LoopIcon size={10} color="var(--signal-fork)" />}
             <span>{isMultiRun ? `${data.invocations} runs` : "1 run"}</span>
           </div>
 
@@ -296,12 +204,13 @@ export const WorkflowTopologyNode = memo(function WorkflowTopologyNode({
                 display: "flex",
                 alignItems: "center",
                 gap: 3,
-                fontSize: "10.5px",
-                fontFamily: "var(--font-mono, monospace)",
-                color: "#94a3b8"
+                fontSize: "10px",
+                fontFamily: "var(--font-mono)",
+                fontVariantNumeric: "tabular-nums",
+                color: "var(--text-muted)"
               }}
             >
-              <ClockIcon size={10} color="#94a3b8" />
+              <ClockIcon size={10} color="currentColor" />
               <span>{data.avgDurationMs}ms</span>
             </div>
           )}
@@ -315,15 +224,16 @@ export const WorkflowTopologyNode = memo(function WorkflowTopologyNode({
               alignItems: "center",
               gap: 4,
               fontSize: "9.5px",
-              fontWeight: 700,
-              padding: "2px 7px",
+              fontWeight: 600,
+              fontFamily: "var(--font-mono)",
+              padding: "1px 6px",
               borderRadius: "4px",
-              background: "rgba(239, 68, 68, 0.2)",
-              color: "#f87171",
-              border: "1px solid rgba(239, 68, 68, 0.5)"
+              background: "rgba(239, 68, 68, 0.12)",
+              color: "var(--signal-error)",
+              border: "1px solid rgba(239, 68, 68, 0.35)"
             }}
           >
-            <AlertTriangleIcon size={10} color="#f87171" />
+            <AlertTriangleIcon size={10} color="currentColor" />
             <span>{data.errorCount} fail</span>
           </div>
         ) : (
@@ -333,34 +243,35 @@ export const WorkflowTopologyNode = memo(function WorkflowTopologyNode({
               alignItems: "center",
               gap: 3,
               fontSize: "9.5px",
-              fontWeight: 700,
-              padding: "2px 7px",
+              fontWeight: 600,
+              fontFamily: "var(--font-mono)",
+              padding: "1px 6px",
               borderRadius: "4px",
-              background: "rgba(34, 197, 94, 0.16)",
-              color: "#4ade80",
-              border: "1px solid rgba(34, 197, 94, 0.35)"
+              background: "rgba(16, 185, 129, 0.1)",
+              color: "var(--signal-cached)",
+              border: "1px solid rgba(16, 185, 129, 0.28)"
             }}
           >
-            <CheckIcon size={10} color="#4ade80" />
-            <span>ready</span>
+            <CheckIcon size={10} color="currentColor" />
+            <span>ok</span>
           </div>
         )}
       </div>
 
-      {/* Triggers preview if any */}
+      {/* Triggers preview */}
       {data.triggers && data.triggers.length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 1 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
           {data.triggers.slice(0, 2).map((t, idx) => (
             <span
               key={idx}
               style={{
                 fontSize: "9px",
-                fontFamily: "var(--font-mono, monospace)",
+                fontFamily: "var(--font-mono)",
                 padding: "1px 5px",
                 borderRadius: "3px",
-                background: "rgba(148, 163, 184, 0.12)",
-                color: "#94a3b8",
-                border: "1px solid rgba(148, 163, 184, 0.25)"
+                background: "var(--bg-panel)",
+                color: "var(--text-secondary)",
+                border: "1px solid var(--border-hairline)"
               }}
             >
               ↳ {t}

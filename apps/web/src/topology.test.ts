@@ -333,4 +333,112 @@ describe("web: workflow topology reduction", () => {
     expect(empty3.nodes).toEqual([]);
     expect(empty3.edges).toEqual([]);
   });
+
+  it("separates titled LLM steps and parallel fan-out/fan-in in single-actor workflows without bogus self-loops", () => {
+    const actor = { kind: "agent", id: "fanout", name: "Fan-Out RAG Agent" };
+    const events = [
+      {
+        spanId: "root",
+        parentSpanId: null,
+        occurredAt: "2026-12-23T17:21:27.397Z",
+        kind: "note",
+        title: "Fan-Out RAG Workflow",
+        actor,
+        status: "ok",
+        payload: {}
+      },
+      {
+        spanId: "p1",
+        parentSpanId: "root",
+        occurredAt: "2026-12-23T17:21:27.450Z",
+        kind: "prompt",
+        title: "RAG: Systems Engineering",
+        actor,
+        status: "ok",
+        payload: { text: "q1" }
+      },
+      {
+        spanId: "p2",
+        parentSpanId: "root",
+        occurredAt: "2026-12-23T17:21:27.451Z",
+        kind: "prompt",
+        title: "RAG: LLM Observability",
+        actor,
+        status: "ok",
+        payload: { text: "q2" }
+      },
+      {
+        spanId: "p3",
+        parentSpanId: "root",
+        occurredAt: "2026-12-23T17:21:27.452Z",
+        kind: "prompt",
+        title: "RAG: CI/CD Testing",
+        actor,
+        status: "ok",
+        payload: { text: "q3" }
+      },
+      {
+        spanId: "r2",
+        parentSpanId: "p2",
+        occurredAt: "2026-12-23T17:21:28.271Z",
+        durationMs: 820,
+        kind: "response",
+        title: "RAG: LLM Observability Response",
+        actor,
+        status: "ok",
+        payload: { text: "a2" }
+      },
+      {
+        spanId: "r3",
+        parentSpanId: "p3",
+        occurredAt: "2026-12-23T17:21:28.280Z",
+        durationMs: 828,
+        kind: "response",
+        title: "RAG: CI/CD Testing Response",
+        actor,
+        status: "ok",
+        payload: { text: "a3" }
+      },
+      {
+        spanId: "r1",
+        parentSpanId: "p1",
+        occurredAt: "2026-12-23T17:21:32.235Z",
+        durationMs: 4785,
+        kind: "response",
+        title: "RAG: Systems Engineering Response",
+        actor,
+        status: "ok",
+        payload: { text: "a1" }
+      },
+      {
+        spanId: "p_syn",
+        parentSpanId: "root",
+        occurredAt: "2026-12-23T17:21:32.237Z",
+        kind: "prompt",
+        title: "Synthesize",
+        actor,
+        status: "ok",
+        payload: { text: "syn" }
+      },
+      {
+        spanId: "r_syn",
+        parentSpanId: "p_syn",
+        occurredAt: "2026-12-23T17:21:40.918Z",
+        durationMs: 8681,
+        kind: "response",
+        title: "Synthesize Response",
+        actor,
+        status: "ok",
+        payload: { text: "done" }
+      }
+    ] as any;
+
+    const { nodes, edges, summary } = buildTopologyGraph(events);
+    expect(nodes.length).toBe(5);
+    expect(summary.totalLoops).toBe(0);
+    expect(edges.some((e) => e.source === e.target)).toBe(false);
+    expect(edges.some((e) => e.source === "note:Fan-Out RAG Workflow" && e.target === "llm:RAG: Systems Engineering")).toBe(true);
+    expect(edges.some((e) => e.source === "note:Fan-Out RAG Workflow" && e.target === "llm:RAG: LLM Observability")).toBe(true);
+    expect(edges.some((e) => e.source === "llm:RAG: LLM Observability" && e.target === "llm:Synthesize")).toBe(true);
+  });
 });

@@ -12,7 +12,7 @@ export interface ForkCompareModalProps {
   onClose: () => void;
 }
 
-type StepStatus = "cache" | "fork_target" | "rippled_live" | "unchanged";
+type StepStatus = "cache" | "fork_target" | "rippled_live" | "not_executed" | "unchanged";
 
 interface PairedStep {
   key: string;
@@ -81,7 +81,6 @@ function buildPairedSteps(
     (e) => e.kind === "prompt" || e.kind === "human_input" || e.kind === "tool_call"
   );
 
-  // Pair deterministically by (kind + title) occurrence index so parallel threads align accurately!
   const makeBucketKey = (e: TraceEvent) => `${e.kind}::${e.title ?? ""}`;
   const parentBuckets = new Map<string, TraceEvent[]>();
   const childBuckets = new Map<string, TraceEvent[]>();
@@ -134,7 +133,10 @@ function buildPairedSteps(
 
     let status: StepStatus = "unchanged";
     let why = "Matched parent run.";
-    if (isCache) {
+    if (!c && p) {
+      status = "not_executed";
+      why = "Did not execute in forked trace (run stopped early or branched away).";
+    } else if (isCache) {
       status = "cache";
       why = "Replayed from parent cassette at $0.00 (dynamic timestamps/UUIDs masked).";
     } else if (isForkTarget) {
@@ -178,39 +180,42 @@ function buildPairedSteps(
   });
 }
 
-function statusMeta(status: StepStatus): { label: string; bg: string; color: string; border: string; dot: string } {
+function statusMeta(status: StepStatus): { label: string; bg: string; color: string; border: string } {
   switch (status) {
     case "cache":
       return {
         label: "CACHE · $0.00",
-        bg: "rgba(34,197,94,0.12)",
-        color: "#4ade80",
-        border: "rgba(34,197,94,0.35)",
-        dot: "#22c55e"
+        bg: "rgba(16, 185, 129, 0.12)",
+        color: "var(--signal-cached)",
+        border: "rgba(16, 185, 129, 0.35)"
       };
     case "fork_target":
       return {
         label: "⑂ FORK TARGET",
-        bg: "rgba(56,189,248,0.14)",
-        color: "#7dd3fc",
-        border: "rgba(56,189,248,0.45)",
-        dot: "#38bdf8"
+        bg: "rgba(245, 158, 11, 0.12)",
+        color: "var(--signal-fork)",
+        border: "rgba(245, 158, 11, 0.45)"
       };
     case "rippled_live":
       return {
         label: "LIVE · POST-FORK",
-        bg: "rgba(129,140,248,0.14)",
-        color: "#a5b4fc",
-        border: "rgba(129,140,248,0.38)",
-        dot: "#818cf8"
+        bg: "rgba(245, 158, 11, 0.08)",
+        color: "var(--signal-fork)",
+        border: "rgba(245, 158, 11, 0.3)"
+      };
+    case "not_executed":
+      return {
+        label: "NOT EXECUTED",
+        bg: "rgba(239, 68, 68, 0.08)",
+        color: "var(--signal-error)",
+        border: "rgba(239, 68, 68, 0.28)"
       };
     default:
       return {
         label: "UNCHANGED",
-        bg: "rgba(148,163,184,0.1)",
-        color: "#94a3b8",
-        border: "rgba(148,163,184,0.25)",
-        dot: "#64748b"
+        bg: "var(--bg-surface)",
+        color: "var(--text-muted)",
+        border: "var(--border-hairline)"
       };
   }
 }
@@ -232,7 +237,6 @@ export function ForkCompareModal({
     [parentEvents, childEvents, diffResult]
   );
 
-  // Auto-expand the fork target row so users instantly see what changed!
   useEffect(() => {
     const forkRow = steps.find((s) => s.status === "fork_target");
     if (forkRow) setExpandedKey(forkRow.key);
@@ -258,7 +262,7 @@ export function ForkCompareModal({
     return { cache, fork, live };
   }, [steps]);
 
-  const visibleSteps = filter === "changed" ? steps.filter((s) => s.status !== "cache" && s.status !== "unchanged") : steps;
+  const visibleSteps = filter === "changed" ? steps.filter((s) => s.status === "fork_target" || s.status === "rippled_live") : steps;
   const tokDelta = diffResult.statsDelta?.totalTokensDelta ?? 0;
   const durDelta = diffResult.statsDelta?.durationDeltaMs ?? 0;
   const savingsPct = diffResult.statsDelta?.savingsPercentageB;
@@ -269,8 +273,8 @@ export function ForkCompareModal({
         position: "fixed",
         inset: 0,
         zIndex: 9500,
-        background: "rgba(2, 6, 23, 0.78)",
-        backdropFilter: "blur(5px)",
+        background: "rgba(0, 0, 0, 0.72)",
+        backdropFilter: "blur(4px)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -282,14 +286,15 @@ export function ForkCompareModal({
         style={{
           width: "min(1120px, 96vw)",
           maxHeight: "90vh",
-          background: "#0f172a",
-          border: "1px solid rgba(148,163,184,0.22)",
-          borderRadius: 12,
-          boxShadow: "0 28px 60px rgba(0,0,0,0.65)",
+          background: "var(--bg-panel)",
+          border: "1px solid var(--border-strong)",
+          borderRadius: 10,
+          boxShadow: "var(--shadow-md)",
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
-          color: "#f1f5f9"
+          color: "var(--text-primary)",
+          fontFamily: "var(--font-sans)"
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -297,7 +302,7 @@ export function ForkCompareModal({
         <div
           style={{
             padding: "14px 18px",
-            borderBottom: "1px solid rgba(148,163,184,0.16)",
+            borderBottom: "1px solid var(--border-hairline)",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
@@ -305,71 +310,52 @@ export function ForkCompareModal({
             flexWrap: "wrap"
           }}
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 700 }}>
-              <span>⑂ Record vs. Fork Visual Comparison</span>
-              <span style={{ fontSize: 11, fontWeight: 500, color: "#94a3b8", fontFamily: "var(--font-mono)" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 600 }}>
+              <span>⑂ Record vs. Fork Comparison</span>
+              <span style={{ fontSize: 11, fontWeight: 500, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
                 {parentTraceId.slice(0, 12)} → {childTraceId.slice(0, 12)}
               </span>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11 }}>
-              <span style={{ padding: "2px 7px", borderRadius: 999, background: "rgba(34,197,94,0.12)", color: "#4ade80", border: "1px solid rgba(34,197,94,0.3)" }}>
-                ⚡ {counts.cache} Cached ($0)
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11, fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums" }}>
+              <span style={{ padding: "2px 7px", borderRadius: 4, background: "rgba(16,185,129,0.1)", color: "var(--signal-cached)", border: "1px solid rgba(16,185,129,0.3)" }}>
+                ✓ {counts.cache} Cached ($0)
               </span>
-              <span style={{ padding: "2px 7px", borderRadius: 999, background: "rgba(56,189,248,0.14)", color: "#7dd3fc", border: "1px solid rgba(56,189,248,0.35)" }}>
+              <span style={{ padding: "2px 7px", borderRadius: 4, background: "rgba(245,158,11,0.12)", color: "var(--signal-fork)", border: "1px solid rgba(245,158,11,0.35)" }}>
                 ⑂ {counts.fork} Forked
               </span>
-              <span style={{ padding: "2px 7px", borderRadius: 999, background: "rgba(129,140,248,0.14)", color: "#a5b4fc", border: "1px solid rgba(129,140,248,0.35)" }}>
+              <span style={{ padding: "2px 7px", borderRadius: 4, background: "var(--bg-surface)", color: "var(--text-secondary)", border: "1px solid var(--border-hairline)" }}>
                 ↻ {counts.live} Post-Fork Live
               </span>
               {savingsPct != null && (
-                <span style={{ color: "#4ade80", fontFamily: "var(--font-mono)", fontWeight: 600 }}>
+                <span style={{ color: "var(--signal-cached)", fontWeight: 600 }}>
                   {savingsPct}% Saved by Cache
                 </span>
               )}
-              <span style={{ color: tokDelta < 0 ? "#4ade80" : tokDelta > 0 ? "#fca5a5" : "#94a3b8", fontFamily: "var(--font-mono)" }}>
+              <span style={{ color: tokDelta < 0 ? "var(--signal-cached)" : tokDelta > 0 ? "var(--signal-error)" : "var(--text-muted)" }}>
                 Δ {tokDelta > 0 ? `+${tokDelta}` : tokDelta} tok
               </span>
-              <span style={{ color: durDelta < 0 ? "#4ade80" : "#94a3b8", fontFamily: "var(--font-mono)" }}>
+              <span style={{ color: durDelta < 0 ? "var(--signal-cached)" : "var(--text-muted)" }}>
                 Δ {durDelta > 0 ? `+${(durDelta / 1000).toFixed(2)}s` : `${(durDelta / 1000).toFixed(2)}s`}
               </span>
             </div>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <div style={{ display: "inline-flex", background: "#020617", border: "1px solid #334155", borderRadius: 6, padding: 2, fontSize: 11 }}>
+            <div className="nav-segmented">
               {(["all", "changed"] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setFilter(f)}
-                  style={{
-                    padding: "3px 9px",
-                    border: "none",
-                    borderRadius: 4,
-                    cursor: "pointer",
-                    fontSize: 11,
-                    background: filter === f ? "rgba(56,189,248,0.2)" : "transparent",
-                    color: filter === f ? "#7dd3fc" : "#94a3b8"
-                  }}
+                  className={`nav-tab ${filter === f ? "active" : ""}`}
+                  style={{ fontSize: 11, padding: "3px 9px" }}
                 >
                   {f === "all" ? `All Steps (${steps.length})` : `Live / Forked (${counts.fork + counts.live})`}
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                background: "transparent",
-                border: "1px solid #334155",
-                color: "#cbd5e1",
-                borderRadius: 6,
-                padding: "4px 10px",
-                cursor: "pointer",
-                fontSize: 12
-              }}
-            >
+            <button type="button" onClick={onClose} className="btn">
               ✕ Close
             </button>
           </div>
@@ -377,13 +363,23 @@ export function ForkCompareModal({
 
         {/* Config Diff Strip */}
         {(diffResult.configDiff?.length || diffResult.appliedInferenceOverrides) && (
-          <div style={{ padding: "8px 18px", borderBottom: "1px solid rgba(148,163,184,0.12)" }}>
+          <div style={{ padding: "8px 18px", borderBottom: "1px solid var(--border-hairline)" }}>
             <ConfigDiffStrip diffResult={diffResult} />
           </div>
         )}
 
-        {/* Step-by-Step Visual Timeline */}
-        <div style={{ padding: "14px 18px", overflowY: "auto", display: "flex", flexDirection: "column", gap: 10 }}>
+        {/* Step-by-Step Timeline (scrollable flex child with minHeight: 0) */}
+        <div
+          style={{
+            flex: "1 1 auto",
+            minHeight: 0,
+            padding: "14px 18px",
+            overflowY: "auto",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10
+          }}
+        >
           {visibleSteps.map((step, i) => {
             const meta = statusMeta(step.status);
             const isOpen = expandedKey === step.key;
@@ -394,10 +390,10 @@ export function ForkCompareModal({
               <div
                 key={step.key}
                 style={{
+                  flexShrink: 0,
                   borderRadius: 8,
-                  border: `1px solid ${isOpen ? meta.border : "rgba(148,163,184,0.16)"}`,
-                  background: isOpen ? "rgba(15,23,42,0.95)" : "rgba(30,41,59,0.45)",
-                  overflow: "hidden"
+                  border: `1px solid ${isOpen ? meta.border : "var(--border-hairline)"}`,
+                  background: "var(--bg-surface)"
                 }}
               >
                 {/* Row header */}
@@ -424,6 +420,7 @@ export function ForkCompareModal({
                         color: meta.color,
                         fontSize: 10,
                         fontWeight: 700,
+                        fontFamily: "var(--font-mono)",
                         display: "inline-flex",
                         alignItems: "center",
                         justifyContent: "center",
@@ -438,7 +435,7 @@ export function ForkCompareModal({
                         <span
                           style={{
                             fontSize: 9,
-                            fontWeight: 700,
+                            fontWeight: 600,
                             padding: "1px 6px",
                             borderRadius: 4,
                             background: meta.bg,
@@ -453,12 +450,12 @@ export function ForkCompareModal({
                           <span
                             style={{
                               fontSize: 9,
-                              fontWeight: 700,
+                              fontWeight: 600,
                               padding: "1px 6px",
                               borderRadius: 4,
-                              background: "rgba(245,158,11,0.18)",
-                              color: "#fbbf24",
-                              border: "1px solid rgba(245,158,11,0.4)",
+                              background: "rgba(239,68,68,0.1)",
+                              color: "var(--signal-error)",
+                              border: "1px solid rgba(239,68,68,0.35)",
                               fontFamily: "var(--font-mono)"
                             }}
                           >
@@ -466,76 +463,96 @@ export function ForkCompareModal({
                           </span>
                         )}
                       </div>
-                      <span style={{ fontSize: 11, color: "#94a3b8" }}>{step.why}</span>
+                      <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{step.why}</span>
                     </div>
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 11, fontFamily: "var(--font-mono)" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 11, fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums" }}>
                     {step.parentTokens != null || step.childTokens != null ? (
-                      <span style={{ color: "#cbd5e1" }}>
+                      <span style={{ color: "var(--text-secondary)" }}>
                         {step.parentTokens ?? "—"} → {step.childTokens ?? "—"} tok
                         {dTok != null && dTok !== 0 && (
-                          <span style={{ marginLeft: 4, color: dTok < 0 ? "#4ade80" : "#fca5a5" }}>
+                          <span style={{ marginLeft: 4, color: dTok < 0 ? "var(--signal-cached)" : "var(--signal-error)" }}>
                             ({dTok > 0 ? `+${dTok}` : dTok})
                           </span>
                         )}
                       </span>
                     ) : null}
                     {step.reasoningTokens != null && (
-                      <span style={{ color: "#c084fc" }}>🧠 {step.reasoningTokens}</span>
+                      <span style={{ color: "var(--signal-fork)" }}>reasoning: {step.reasoningTokens}</span>
                     )}
                     {step.childPrompt && (
                       <button
                         type="button"
+                        className="btn"
                         onClick={(e) => {
                           e.stopPropagation();
                           onFocusSpan(step.childPrompt!.spanId);
                           onClose();
                         }}
-                        style={{
-                          fontSize: 10,
-                          padding: "3px 7px",
-                          borderRadius: 4,
-                          border: "1px solid #334155",
-                          background: "rgba(15,23,42,0.8)",
-                          color: "#93c5fd",
-                          cursor: "pointer",
-                          fontFamily: "var(--font-sans)"
-                        }}
+                        style={{ fontSize: 10, padding: "2px 7px" }}
                       >
                         Focus
                       </button>
                     )}
-                    <span style={{ color: "#64748b", fontSize: 11 }}>{isOpen ? "▾" : "▸"}</span>
+                    <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{isOpen ? "▾" : "▸"}</span>
                   </div>
                 </div>
 
-                {/* Expanded Side-by-Side Diff */}
+                {/* Expanded Side-by-Side Diff (muted crimson deletions / emerald additions) */}
                 {isOpen && (
                   <div
                     style={{
                       padding: "12px 14px",
-                      borderTop: "1px solid rgba(148,163,184,0.12)",
-                      background: "rgba(2,6,23,0.55)",
+                      borderTop: "1px solid var(--border-hairline)",
+                      background: "var(--bg-panel)",
                       display: "grid",
                       gridTemplateColumns: "1fr 1fr",
                       gap: 12
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", marginBottom: 6 }}>
+                      <div style={{ fontSize: 10, fontWeight: 600, color: "var(--text-muted)", textTransform: "uppercase", marginBottom: 6 }}>
                         Parent (Recorded)
                       </div>
-                      <div style={{ fontSize: 10, color: "#64748b", marginBottom: 3 }}>Prompt / Input</div>
-                      <pre style={{ margin: 0, padding: 8, borderRadius: 6, background: "#0f172a", border: "1px solid #1e293b", fontSize: 11, whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 160, overflowY: "auto", color: "#cbd5e1" }}>
+                      <div style={{ fontSize: 10, color: "var(--text-muted)", marginBottom: 3 }}>Prompt / Input</div>
+                      <pre
+                        style={{
+                          margin: 0,
+                          padding: 8,
+                          borderRadius: 6,
+                          background: step.promptChanged ? "rgba(239, 68, 68, 0.06)" : "var(--bg-surface)",
+                          border: `1px solid ${step.promptChanged ? "rgba(239, 68, 68, 0.25)" : "var(--border-hairline)"}`,
+                          fontSize: 11,
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-word",
+                          maxHeight: 160,
+                          overflowY: "auto",
+                          color: "var(--text-secondary)"
+                        }}
+                      >
                         {getText(step.parentPrompt) || "—"}
                       </pre>
                       {step.parentResp && (
                         <>
-                          <div style={{ fontSize: 10, color: "#64748b", margin: "8px 0 3px" }}>
+                          <div style={{ fontSize: 10, color: "var(--text-muted)", margin: "8px 0 3px" }}>
                             Response {step.parentMs != null ? `· ${(step.parentMs / 1000).toFixed(2)}s` : ""}
                           </div>
-                          <pre style={{ margin: 0, padding: 8, borderRadius: 6, background: "#0f172a", border: "1px solid #1e293b", fontSize: 11, whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 200, overflowY: "auto", color: "#e2e8f0" }}>
+                          <pre
+                            style={{
+                              margin: 0,
+                              padding: 8,
+                              borderRadius: 6,
+                              background: step.responseChanged ? "rgba(239, 68, 68, 0.06)" : "var(--bg-surface)",
+                              border: `1px solid ${step.responseChanged ? "rgba(239, 68, 68, 0.25)" : "var(--border-hairline)"}`,
+                              fontSize: 11,
+                              whiteSpace: "pre-wrap",
+                              wordBreak: "break-word",
+                              maxHeight: 200,
+                              overflowY: "auto",
+                              color: "var(--text-primary)"
+                            }}
+                          >
                             {getText(step.parentResp) || "—"}
                           </pre>
                         </>
@@ -543,19 +560,47 @@ export function ForkCompareModal({
                     </div>
 
                     <div>
-                      <div style={{ fontSize: 10, fontWeight: 700, color: meta.color, textTransform: "uppercase", marginBottom: 6 }}>
-                        Fork (Child Run) {step.promptChanged || step.responseChanged ? "· Changed" : "· Identical"}
+                      <div style={{ fontSize: 10, fontWeight: 600, color: meta.color, textTransform: "uppercase", marginBottom: 6 }}>
+                        Fork (Child Run) {step.status === "not_executed" ? "· Not Executed" : step.promptChanged || step.responseChanged ? "· Changed" : "· Identical"}
                       </div>
-                      <div style={{ fontSize: 10, color: "#64748b", marginBottom: 3 }}>Prompt / Input</div>
-                      <pre style={{ margin: 0, padding: 8, borderRadius: 6, background: "#0f172a", border: `1px solid ${step.promptChanged ? "rgba(56,189,248,0.45)" : "#1e293b"}`, fontSize: 11, whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 160, overflowY: "auto", color: step.promptChanged ? "#e0f2fe" : "#cbd5e1" }}>
-                        {getText(step.childPrompt) || "—"}
+                      <div style={{ fontSize: 10, color: "var(--text-muted)", marginBottom: 3 }}>Prompt / Input</div>
+                      <pre
+                        style={{
+                          margin: 0,
+                          padding: 8,
+                          borderRadius: 6,
+                          background: step.promptChanged ? "rgba(16, 185, 129, 0.07)" : "var(--bg-surface)",
+                          border: `1px solid ${step.promptChanged ? "rgba(16, 185, 129, 0.3)" : "var(--border-hairline)"}`,
+                          fontSize: 11,
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-word",
+                          maxHeight: 160,
+                          overflowY: "auto",
+                          color: step.childPrompt ? "var(--text-primary)" : "var(--text-muted)"
+                        }}
+                      >
+                        {step.childPrompt ? (getText(step.childPrompt) || "—") : "— (did not run in forked trace)"}
                       </pre>
                       {step.childResp && (
                         <>
-                          <div style={{ fontSize: 10, color: "#64748b", margin: "8px 0 3px" }}>
+                          <div style={{ fontSize: 10, color: "var(--text-muted)", margin: "8px 0 3px" }}>
                             Response {step.childMs != null ? `· ${(step.childMs / 1000).toFixed(2)}s` : ""}
                           </div>
-                          <pre style={{ margin: 0, padding: 8, borderRadius: 6, background: "#0f172a", border: `1px solid ${step.responseChanged ? meta.border : "#1e293b"}`, fontSize: 11, whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 200, overflowY: "auto", color: "#f8fafc" }}>
+                          <pre
+                            style={{
+                              margin: 0,
+                              padding: 8,
+                              borderRadius: 6,
+                              background: step.responseChanged ? "rgba(16, 185, 129, 0.07)" : "var(--bg-surface)",
+                              border: `1px solid ${step.responseChanged ? "rgba(16, 185, 129, 0.3)" : "var(--border-hairline)"}`,
+                              fontSize: 11,
+                              whiteSpace: "pre-wrap",
+                              wordBreak: "break-word",
+                              maxHeight: 200,
+                              overflowY: "auto",
+                              color: "var(--text-primary)"
+                            }}
+                          >
                             {getText(step.childResp) || "—"}
                           </pre>
                         </>
