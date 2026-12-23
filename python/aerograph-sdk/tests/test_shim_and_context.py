@@ -207,3 +207,155 @@ def test_wp4_local_vector_db_replay_after_deletion(monkeypatch: pytest.MonkeyPat
     res_rep = col.query(query_texts=["replay"], n_results=1)
     assert res_rep == res_rec
 
+
+def test_monotonic_run_seq_clock_and_sub_ms_inbound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v0.5.4: FlightRecorder events and shim inbound turns share a monotonic runSeq counter."""
+    from aerograph_sdk.context import next_run_seq, reset_run_seq_counter
+    from aerograph_sdk.recorder import FlightRecorder
+    from aerograph_sdk.shim import sitecustomize as shim
+
+    reset_run_seq_counter()
+    captured: list[dict] = []
+
+    def fake_http_json(method: str, url: str, payload=None, timeout: float = 5.0):
+        if method == "POST" and url.endswith("/inbound") and payload:
+            captured.append(payload)
+        return {"ok": True}
+
+    monkeypatch.setattr(shim, "_http_json", fake_http_json)
+    monkeypatch.setattr(shim, "_original_input", lambda _p="": "user reply")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setenv("AEROGRAPH_MODE", "record")
+    monkeypatch.setenv("AFR_RUN_ID", "run_seq_test")
+    shim._input_turn_counter = 0
+
+    fr = FlightRecorder(endpoint="http://127.0.0.1:4317", actor={"id": "agent-1"}, capture_runtime=False)
+    ev1 = fr._event_to_dict(
+        __import__("aerograph_sdk.events", fromlist=["build_prompt_event"]).build_prompt_event(
+            trace_id=fr.trace_id,
+            span_id="sp_1",
+            parent_span_id=None,
+            actor_id="agent-1",
+            text="hello",
+        )
+    )
+    shim._aerograph_input("Name? ")
+    ev2 = fr._event_to_dict(
+        __import__("aerograph_sdk.events", fromlist=["build_prompt_event"]).build_prompt_event(
+            trace_id=fr.trace_id,
+            span_id="sp_2",
+            parent_span_id=None,
+            actor_id="agent-1",
+            text="world",
+        )
+    )
+
+    assert ev1["runSeq"] == 1
+    assert len(captured) == 1
+    assert captured[0]["runSeq"] == 2
+    assert ev2["runSeq"] == 3
+    assert next_run_seq() == 4
+
+
+def test_fast_forward_sleeps_replay_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v0.5.4: fast_forward_sleeps turns sleep calls into 0ms in replay/fork, NEVER in record."""
+    import time
+    from aerograph_sdk.shim import sitecustomize as shim
+
+    # 1. Strictly disabled in record mode even if env var is set
+    monkeypatch.setenv("AEROGRAPH_MODE", "record")
+    monkeypatch.setenv("AEROGRAPH_FAST_FORWARD_SLEEPS", "1")
+    assert shim._fast_forward_sleeps_enabled() is False
+
+    called_with: list[float] = []
+    monkeypatch.setattr(shim, "_original_time_sleep", lambda s: called_with.append(s))
+    shim._aerograph_time_sleep(0.25)
+    assert called_with == [0.25]
+
+    # 2. Enabled in replay mode when AEROGRAPH_FAST_FORWARD_SLEEPS=1
+    monkeypatch.setenv("AEROGRAPH_MODE", "replay")
+    assert shim._fast_forward_sleeps_enabled() is True
+    t0 = time.perf_counter()
+    shim._aerograph_time_sleep(15.0)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.05
+    assert called_with == [0.25]  # original sleep was NOT called
+
+    # 3. asyncio.sleep fast-forwards in replay mode
+    shim._install_sleep_hooks()
+    try:
+        t1 = time.perf_counter()
+        res = asyncio.run(asyncio.sleep(15.0, result="done"))
+        assert res == "done"
+        assert (time.perf_counter() - t1) < 0.05
+    finally:
+        if shim._original_asyncio_sleep is not None:
+            asyncio.sleep = shim._original_asyncio_sleep  # type: ignore[assignment]
+        time.sleep = shim._original_time_sleep  # type: ignore[assignment]
+
+
+def test_extract_provider_usage_openai_anthropic_gemini() -> None:
+    """v0.5.4: Python parity for cachedInputTokens and reasoningTokens extraction."""
+    from aerograph_sdk.telemetry.mapper import extract_provider_usage
+
+    openai = extract_provider_usage(
+        {
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 200,
+                "total_tokens": 1200,
+                "prompt_tokens_details": {"cached_tokens": 750},
+                "completion_tokens_details": {"reasoning_tokens": 120},
+            }
+        }
+    )
+    assert openai is not None
+    assert openai.cachedInputTokens == 750
+    assert openai.reasoningTokens == 120
+
+    anthropic = extract_provider_usage(
+        {
+            "usage": {
+                "input_tokens": 800,
+                "output_tokens": 150,
+                "cache_read_input_tokens": 600,
+                "thinking_tokens": 90,
+            }
+        }
+    )
+    assert anthropic is not None
+    assert anthropic.cachedInputTokens == 600
+    assert anthropic.reasoningTokens == 90
+
+    gemini = extract_provider_usage(
+        {
+            "usageMetadata": {
+                "promptTokenCount": 500,
+                "candidatesTokenCount": 100,
+                "totalTokenCount": 600,
+                "cachedContentTokenCount": 400,
+                "thoughtsTokenCount": 50,
+            }
+        }
+    )
+    assert gemini is not None
+    assert gemini.cachedInputTokens == 400
+    assert gemini.reasoningTokens == 50
+
+    # Gemini OpenAI-compat omits completion_tokens_details.reasoning_tokens even when total > in + out
+    gemini_compat = extract_provider_usage(
+        {
+            "usage": {
+                "prompt_tokens": 177,
+                "completion_tokens": 7,
+                "total_tokens": 373,
+            }
+        }
+    )
+    assert gemini_compat is not None
+    assert gemini_compat.reasoningTokens == 189
+
+
+
+
+

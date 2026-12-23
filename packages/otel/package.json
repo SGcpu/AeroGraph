@@ -1,6 +1,6 @@
 {
   "name": "@aerograph/otel",
-  "version": "0.5.3",
+  "version": "0.5.5",
   "private": false,
   "description": "OpenTelemetry bridge for AeroGraph — export/import OTLP traces.",
   "type": "module",

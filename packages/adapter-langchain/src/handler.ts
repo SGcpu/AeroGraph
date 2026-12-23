@@ -1,5 +1,5 @@
 import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
-import { type FlightRecorder, buildCanonicalTelemetry } from "@aerograph/sdk";
+import { type FlightRecorder, buildCanonicalTelemetry, extractProviderUsage } from "@aerograph/sdk";
 
 export interface LangChainHandlerOptions {
   recorder: FlightRecorder;
@@ -89,15 +89,63 @@ export class AFRCallbackHandler extends BaseCallbackHandler {
     const generations: any[][] = output.generations || [];
     const text = extractResponseText(generations);
 
-    // Extract optional token usage metadata from llmOutput if present
+    // Extract token usage metadata from llmOutput AND generation message metadata
+    // (supports LangChain v0.3+/v1.x usage_metadata, OpenAI prompt/completion details, Anthropic cache/thinking, Gemini).
     const llmOutput = output.llmOutput || {};
-    const tokenUsage = llmOutput.tokenUsage || llmOutput.usage || null;
-    const modelName = llmOutput.model_name || llmOutput.modelName || null;
+    const firstGen: any = generations?.[0]?.[0];
+    const msg: any = firstGen?.message;
+    const msgUsageMeta = msg?.usage_metadata || null;
+    const respMeta = msg?.response_metadata || {};
+    const rawUsage =
+      llmOutput.tokenUsage ||
+      llmOutput.token_usage ||
+      llmOutput.usage ||
+      respMeta.tokenUsage ||
+      respMeta.token_usage ||
+      respMeta.usage ||
+      null;
+
+    let extractedUsage = rawUsage ? extractProviderUsage({ usage: rawUsage }) : undefined;
+    if (!extractedUsage && msgUsageMeta) {
+      extractedUsage = extractProviderUsage({
+        usage: {
+          inputTokens: msgUsageMeta.input_tokens,
+          outputTokens: msgUsageMeta.output_tokens,
+          totalTokens: msgUsageMeta.total_tokens,
+          cachedInputTokens:
+            msgUsageMeta.input_token_details?.cache_read ??
+            msgUsageMeta.input_token_details?.cached_tokens,
+          reasoningTokens:
+            msgUsageMeta.output_token_details?.reasoning ??
+            msgUsageMeta.output_token_details?.reasoning_tokens
+        }
+      });
+    } else if (extractedUsage && msgUsageMeta) {
+      if (extractedUsage.cachedInputTokens == null) {
+        const c =
+          msgUsageMeta.input_token_details?.cache_read ??
+          msgUsageMeta.input_token_details?.cached_tokens;
+        if (typeof c === "number") extractedUsage.cachedInputTokens = c;
+      }
+      if (extractedUsage.reasoningTokens == null) {
+        const r =
+          msgUsageMeta.output_token_details?.reasoning ??
+          msgUsageMeta.output_token_details?.reasoning_tokens;
+        if (typeof r === "number") extractedUsage.reasoningTokens = r;
+      }
+    }
+
+    const modelName =
+      llmOutput.model_name ||
+      llmOutput.modelName ||
+      respMeta.model_name ||
+      respMeta.model ||
+      null;
 
     // Use generic mapper for standard canonical telemetry
     const telemetry = buildCanonicalTelemetry({
       model: modelName ? { name: modelName } : undefined,
-      usage: tokenUsage || undefined,
+      usage: extractedUsage || undefined,
     });
 
     await this.recorder.response({

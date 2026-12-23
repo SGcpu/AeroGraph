@@ -33,7 +33,8 @@ describe("ReplayControlPanel component", () => {
     getRuntimeMetadata: vi.fn().mockResolvedValue(null),
     startRecordRun: vi.fn().mockResolvedValue({ runId: "run-rec-1", traceId: "t-rec-1", status: "pending" }),
     getInputWait: vi.fn().mockResolvedValue({ waiting: false, turn: null, prompt: null }),
-    submitInput: vi.fn().mockResolvedValue({ ok: true })
+    submitInput: vi.fn().mockResolvedValue({ ok: true }),
+    getSpanRequestConfig: vi.fn().mockResolvedValue({ available: false })
   };
 
   it("renders Record Run button when activeTraceId is null", () => {
@@ -79,7 +80,8 @@ describe("RunStatusBadge component", () => {
     getRuntimeMetadata: vi.fn().mockResolvedValue(null),
     startRecordRun: vi.fn(),
     getInputWait: vi.fn().mockResolvedValue({ waiting: false, turn: null, prompt: null }),
-    submitInput: vi.fn().mockResolvedValue({ ok: true })
+    submitInput: vi.fn().mockResolvedValue({ ok: true }),
+    getSpanRequestConfig: vi.fn().mockResolvedValue({ available: false })
   };
 
   it("renders initial loading badge", () => {

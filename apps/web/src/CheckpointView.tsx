@@ -11,17 +11,17 @@ export function CheckpointView({ event }: { event: TraceEvent }) {
   const { checkpointId, reason, state } = payload;
 
   return (
-    <div className="checkpoint-inspector" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="detail-section" style={{ background: "rgba(245, 158, 11, 0.05)", borderLeft: "3px solid #f59e0b" }}>
-        <div className="detail-section-label" style={{ color: "#f59e0b" }}>Human Checkpoint (Interrupt)</div>
+    <div className="checkpoint-inspector" style={{ display: "flex", flexDirection: "column" }}>
+      <div className="detail-section" style={{ borderLeft: "2px solid var(--signal-fork)" }}>
+        <div className="detail-section-label" style={{ color: "var(--signal-fork)" }}>Human Checkpoint (Interrupt)</div>
         <div className="kv-grid">
           <div className="kv-row">
             <span className="kv-key">ID</span>
-            <span className="kv-val" style={{ fontFamily: "monospace" }}>{checkpointId}</span>
+            <span className="kv-val">{checkpointId}</span>
           </div>
           <div className="kv-row">
             <span className="kv-key">Reason</span>
-            <span className="kv-val" style={{ color: "var(--text-secondary)" }}>{reason}</span>
+            <span className="kv-val" style={{ color: "var(--text-secondary)", fontFamily: "var(--font-sans)" }}>{reason}</span>
           </div>
         </div>
       </div>

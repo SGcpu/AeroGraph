@@ -4,7 +4,7 @@ import fs from "fs";
 import os from "os";
 import { fileURLToPath } from "url";
 import type { SqliteTraceStore } from "../sqliteStore.js";
-import type { RunMode } from "@aerograph/contracts";
+import type { RunMode, InferenceOverrides } from "@aerograph/contracts";
 import { writeForkCassette } from "./cassette.js";
 import { loadPolicy, computeLiveHosts } from "./policy.js";
 import { resolveCommandScriptPaths } from "./commandResolver.js";
@@ -27,12 +27,15 @@ export interface SpawnRunOptions {
   parentTraceId?: string | null;
   forkFromSpanId?: string | null;
   forkOverrides?: { promptText?: string } | null;
+  inferenceOverrides?: InferenceOverrides | null;
   liveHosts?: string[];
   overrideFile?: string | null;
   virtualEnv?: string | null;
   executablePath?: string | null;
   stdinMode?: "inherit" | "pipe";
   inboundOverrides?: Record<string, string>;
+  skipTransientErrors?: boolean;
+  fastForwardSleeps?: boolean;
 }
 
 function isPythonCommand(cmd: string | undefined): boolean {
@@ -79,9 +82,135 @@ function detectPythonVirtualEnv(projectRoot: string, resolvedCommand: string[]):
   return null;
 }
 
-function filterPreForkSidecarEntries(
+function isSameOrDescendantBranch(branchId: string, ancestorBranchId: string): boolean {
+  if (!branchId || !ancestorBranchId) return false;
+  return (
+    branchId === ancestorBranchId ||
+    branchId.startsWith(`${ancestorBranchId}.`) ||
+    branchId.startsWith(`${ancestorBranchId}[`)
+  );
+}
+
+/**
+ * Causally prunes a parent cassette's HTTP steps for a fork at `forkFromSpanId`.
+ * Keeps only pre-fork steps: excludes `forkFromSpanId`, all descendants of `forkFromSpanId`,
+ * and steps strictly after `forkFromSpanId` on the same/descendant branch while preserving
+ * unrelated parallel pre-fork branches.
+ */
+export function prunePreForkSteps(
+  steps: any[],
+  baseTrace: { events?: Array<{ spanId?: string; parentSpanId?: string | null; occurredAt?: string; runSeq?: number }> } | null | undefined,
+  forkFromSpanId: string | null | undefined
+): any[] {
+  if (!Array.isArray(steps) || steps.length === 0) return [];
+  if (!forkFromSpanId) return steps;
+
+  const events = baseTrace?.events ?? [];
+  const spanIndexMap = new Map<string, number>();
+  const childrenMap = new Map<string, string[]>();
+  events.forEach((e, idx) => {
+    if (e.spanId) {
+      spanIndexMap.set(e.spanId, idx);
+    }
+    if (e.parentSpanId && e.spanId) {
+      const kids = childrenMap.get(e.parentSpanId) ?? [];
+      kids.push(e.spanId);
+      childrenMap.set(e.parentSpanId, kids);
+    }
+  });
+
+  // Collect forkFromSpanId and all of its descendants.
+  const forkSubtree = new Set<string>([forkFromSpanId]);
+  const queue: string[] = [forkFromSpanId];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    const kids = childrenMap.get(curr);
+    if (kids) {
+      for (const kid of kids) {
+        if (!forkSubtree.has(kid)) {
+          forkSubtree.add(kid);
+          queue.push(kid);
+        }
+      }
+    }
+  }
+
+  const getStepSpanId = (s: any): string =>
+    String(s?.response?.correlatedSpanId || s?.correlatedSpanId || s?.correlated_span_id || "");
+  const getStepBranchId = (s: any): string =>
+    String(s?.response?.branchId || s?.branchId || s?.branch_id || "");
+  const getStepLocalSeq = (s: any): number | null => {
+    const v = s?.response?.localSeq ?? s?.localSeq ?? s?.local_seq;
+    return typeof v === "number" && Number.isFinite(v) ? v : null;
+  };
+  const getStepRecordedAt = (s: any): number => {
+    const raw = s?.response?.recordedAt || s?.recordedAt;
+    return raw ? Date.parse(raw) : NaN;
+  };
+
+  const forkIndex = spanIndexMap.has(forkFromSpanId) ? spanIndexMap.get(forkFromSpanId)! : -1;
+  const forkEvent = forkIndex >= 0 ? events[forkIndex] : undefined;
+  const forkTs = forkEvent?.occurredAt ? Date.parse(forkEvent.occurredAt) : NaN;
+
+  const forkStepIdx = steps.findIndex((s) => getStepSpanId(s) === forkFromSpanId);
+  const forkStep = forkStepIdx >= 0 ? steps[forkStepIdx] : null;
+  const forkBranchId = forkStep ? getStepBranchId(forkStep) : "";
+  const forkLocalSeq = forkStep ? getStepLocalSeq(forkStep) : null;
+
+  // If we have no causal anchor in either the trace or the cassette steps, keep steps unchanged.
+  if (forkIndex < 0 && forkStepIdx < 0) return steps;
+
+  return steps.filter((step, idx) => {
+    const stepSpanId = getStepSpanId(step);
+    const stepBranchId = getStepBranchId(step);
+    const stepLocalSeq = getStepLocalSeq(step);
+
+    // 1. Always drop the forked span itself and all its causal descendants.
+    if (stepSpanId && forkSubtree.has(stepSpanId)) {
+      return false;
+    }
+
+    // 2. Preserve unrelated parallel branches (not same or descendant of fork branch).
+    if (forkBranchId && stepBranchId && !isSameOrDescendantBranch(stepBranchId, forkBranchId)) {
+      return true;
+    }
+
+    // 3. Same branch ordering by localSeq when both have branchId + localSeq.
+    if (forkBranchId && stepBranchId === forkBranchId && forkLocalSeq !== null && stepLocalSeq !== null) {
+      return stepLocalSeq < forkLocalSeq;
+    }
+
+    // 4. Descendant branch of forkBranchId when step is after fork point.
+    if (forkBranchId && stepBranchId && stepBranchId !== forkBranchId && isSameOrDescendantBranch(stepBranchId, forkBranchId)) {
+      if (stepSpanId && spanIndexMap.has(stepSpanId) && forkIndex >= 0) {
+        return spanIndexMap.get(stepSpanId)! < forkIndex;
+      }
+      if (forkStepIdx >= 0) {
+        return idx < forkStepIdx;
+      }
+    }
+
+    // 5. Trace event order by spanId.
+    if (stepSpanId && spanIndexMap.has(stepSpanId) && forkIndex >= 0) {
+      return spanIndexMap.get(stepSpanId)! < forkIndex;
+    }
+
+    // 6. Fallback to recordedAt vs forkEvent.occurredAt, then step position relative to forkStepIdx.
+    const stepTs = getStepRecordedAt(step);
+    if (!Number.isNaN(forkTs) && !Number.isNaN(stepTs)) {
+      if (stepTs !== forkTs) return stepTs < forkTs;
+    }
+    if (forkStepIdx >= 0) {
+      return idx < forkStepIdx;
+    }
+
+    return true;
+  });
+}
+
+export function filterPreForkSidecarEntries(
   entries: any[],
-  baseTrace: { events?: Array<{ spanId?: string; occurredAt?: string }> } | null | undefined,
+  baseTrace: { events?: Array<{ spanId?: string; occurredAt?: string; runSeq?: number }> } | null | undefined,
   forkFromSpanId: string | null | undefined
 ): any[] {
   if (!Array.isArray(entries) || entries.length === 0) return [];
@@ -96,13 +225,22 @@ function filterPreForkSidecarEntries(
     if (e.spanId) spanIndexMap.set(e.spanId, idx);
   });
 
-  const forkOccurredAt = baseTrace.events[forkIndex]?.occurredAt;
+  const forkEvent = baseTrace.events[forkIndex];
+  const forkRunSeq = typeof forkEvent?.runSeq === "number" && Number.isFinite(forkEvent.runSeq)
+    ? forkEvent.runSeq
+    : null;
+  const forkOccurredAt = forkEvent?.occurredAt;
   const forkTs = forkOccurredAt ? Date.parse(forkOccurredAt) : NaN;
 
   return entries.filter((entry) => {
     if (entry?.spanId && spanIndexMap.has(entry.spanId)) {
       return spanIndexMap.get(entry.spanId)! < forkIndex;
     }
+    // Primary ordering when spanId is missing: monotonic runSeq logical clock (fixes <1ms ties).
+    if (forkRunSeq !== null && typeof entry?.runSeq === "number" && Number.isFinite(entry.runSeq)) {
+      return entry.runSeq < forkRunSeq;
+    }
+    // Fallback for legacy cassettes lacking runSeq: wall-clock timestamp comparison.
     if (!Number.isNaN(forkTs) && entry?.recordedAt) {
       const entryTs = Date.parse(entry.recordedAt);
       if (!Number.isNaN(entryTs)) {
@@ -116,13 +254,26 @@ function filterPreForkSidecarEntries(
 export class Runner {
   private pendingInbound = new Map<string, any[]>();
   private pendingLocalRetrievals = new Map<string, any[]>();
+  private runSeqCounters = new Map<string, number>();
   private activeChildren = new Map<string, ChildProcess>();
 
   constructor(private store: SqliteTraceStore) {}
 
+  private allocateRunSeq(runId: string, provided?: unknown): number {
+    const curr = this.runSeqCounters.get(runId) ?? 0;
+    if (typeof provided === "number" && Number.isInteger(provided) && provided > 0) {
+      this.runSeqCounters.set(runId, Math.max(curr, provided));
+      return provided;
+    }
+    const next = curr + 1;
+    this.runSeqCounters.set(runId, next);
+    return next;
+  }
+
   addInboundTurn(runId: string, entry: any): void {
     const list = this.pendingInbound.get(runId) || [];
-    list.push({ ...entry, recordedAt: new Date().toISOString() });
+    const runSeq = this.allocateRunSeq(runId, entry?.runSeq);
+    list.push({ ...entry, runSeq, recordedAt: new Date().toISOString() });
     this.pendingInbound.set(runId, list);
   }
 
@@ -145,7 +296,8 @@ export class Runner {
 
   addLocalRetrieval(runId: string, entry: any): void {
     const list = this.pendingLocalRetrievals.get(runId) || [];
-    list.push({ ...entry, recordedAt: new Date().toISOString() });
+    const runSeq = this.allocateRunSeq(runId, entry?.runSeq);
+    list.push({ ...entry, runSeq, recordedAt: new Date().toISOString() });
     this.pendingLocalRetrievals.set(runId, list);
   }
 
@@ -200,6 +352,7 @@ export class Runner {
     } finally {
       this.pendingInbound.delete(runId);
       this.pendingLocalRetrievals.delete(runId);
+      this.runSeqCounters.delete(runId);
     }
   }
 
@@ -268,8 +421,9 @@ export class Runner {
     } = options;
     let liveHosts = options.liveHosts;
     let normalizationFile: string | null = null;
+    let fastForwardSleeps = false;
 
-    // Load policy live-hosts & normalization rules
+    // Load policy live-hosts, normalization rules & fast_forward_sleeps
     try {
       const policy = loadPolicy(projectRoot) as any;
       if (!liveHosts || liveHosts.length === 0) {
@@ -278,6 +432,9 @@ export class Runner {
       if (policy?.normalization) {
         normalizationFile = path.join(os.tmpdir(), `afr_norm_${runId}.json`);
         fs.writeFileSync(normalizationFile, JSON.stringify(policy.normalization), "utf-8");
+      }
+      if (policy?.fast_forward_sleeps === true) {
+        fastForwardSleeps = true;
       }
     } catch {
       // Policy optional if not configured
@@ -321,13 +478,16 @@ export class Runner {
 
     if (!effectiveOverrideFile) {
       const ovrPath = path.join(os.tmpdir(), `afr_ovr_${runId}.json`);
-      if (forkOverrides?.promptText) {
+      const hasInferenceOverrides =
+        options.inferenceOverrides &&
+        Object.keys(options.inferenceOverrides).some((k) => k !== "scope" && (options.inferenceOverrides as any)[k] !== undefined);
+      if (forkOverrides?.promptText || hasInferenceOverrides) {
         fs.writeFileSync(
           ovrPath,
           JSON.stringify({
             forkFromSpanId,
-            promptText: forkOverrides.promptText,
-            originalPromptText
+            ...(forkOverrides?.promptText ? { promptText: forkOverrides.promptText, originalPromptText } : {}),
+            ...(hasInferenceOverrides ? { inferenceOverrides: options.inferenceOverrides } : {})
           }),
           "utf-8"
         );
@@ -337,8 +497,8 @@ export class Runner {
       }
     }
 
-    // In fork mode, load the FULL parent cassette (hybrid replay-to-live via --fallback)
-    // instead of truncating by index, so parallel fan-out branches resolve deterministically.
+    // In fork mode, stage a causally pruned pre-fork cassette (hybrid replay-to-live via --fallback)
+    // so post-fork parent steps cannot cause cache collisions while parallel pre-fork branches stay intact.
     let targetCassetteId = cassetteRunId || runId;
     if (mode === "fork" && cassetteRunId) {
       try {
@@ -348,11 +508,14 @@ export class Runner {
         const forkRunFile = path.join(runsDir, `${runId}.json`);
         if (fs.existsSync(parentCassette) && !fs.existsSync(forkRunFile)) {
           const parsed = JSON.parse(fs.readFileSync(parentCassette, "utf-8"));
+          const baseTrace = baseTraceId ? this.store.getTrace(baseTraceId) : null;
           parsed.run_id = runId;
+          if (Array.isArray(parsed.steps)) {
+            parsed.steps = prunePreForkSteps(parsed.steps, baseTrace, forkFromSpanId);
+          }
           fs.writeFileSync(forkRunFile, JSON.stringify(parsed, null, 2), "utf-8");
           targetCassetteId = runId;
 
-          const baseTrace = baseTraceId ? this.store.getTrace(baseTraceId) : null;
           if (Array.isArray(parsed.inbound)) {
             const preForkInbound = filterPreForkSidecarEntries(parsed.inbound, baseTrace, forkFromSpanId);
             this.pendingInbound.set(runId, preForkInbound);
@@ -363,7 +526,7 @@ export class Runner {
           }
         }
       } catch (err) {
-        console.warn(`[Runner] Could not stage full parent cassette for fork:`, err);
+        console.warn(`[Runner] Could not stage causally pruned parent cassette for fork:`, err);
       }
     }
 
@@ -442,6 +605,10 @@ export class Runner {
         args.push("--fallback");
       }
 
+      if (options.skipTransientErrors === true) {
+        args.push("--skip-transient-errors");
+      }
+
       if (liveHosts && liveHosts.length > 0) {
         args.push("--live-hosts", liveHosts.join(","));
       }
@@ -494,6 +661,13 @@ export class Runner {
       AEROGRAPH_CASSETTE_RUN_ID: mode === "fork" ? targetCassetteId : (cassetteRunId || runId),
       AEROGRAPH_THREAD_ID: runId,
       AEROGRAPH_INBOUND_OVERRIDES: options.inboundOverrides ? JSON.stringify(options.inboundOverrides) : "",
+      AEROGRAPH_FAST_FORWARD_SLEEPS:
+        mode !== "record" &&
+        (options.fastForwardSleeps === true ||
+          fastForwardSleeps ||
+          process.env.AEROGRAPH_FAST_FORWARD_SLEEPS === "1")
+          ? "1"
+          : "0",
       AFR_PROMPT_OVERRIDE: "",
       AFR_TARGET_NODE: targetNodeName || "",
       AFR_FORK_FROM_SPAN_ID: forkFromSpanId || "",
@@ -648,8 +822,18 @@ export class Runner {
             decision: entry.decision,
             matchedPattern: entry.matchedPattern,
             effectiveClass: entry.effectiveClass,
+            toolSchemaDrift: entry.toolSchemaDrift,
+            recordedToolsHash: entry.recordedToolsHash,
+            currentToolsHash: entry.currentToolsHash,
+            transientRetry: entry.transientRetry,
+            appliedInferenceOverrides: entry.appliedInferenceOverrides,
             payloadText: isPrompt && entry.overridden && options?.forkOverrides?.promptText ? options.forkOverrides.promptText : undefined
           });
+          if (entry.toolSchemaDrift) {
+            console.warn(
+              `[Runner] Tool-schema drift detected on span ${entry.correlatedSpanId} (${String(entry.recordedToolsHash || "").slice(0, 8)} → ${String(entry.currentToolsHash || "").slice(0, 8)})`
+            );
+          }
           annotatedSpans.add(entry.correlatedSpanId);
 
           // If the correlated span is a prompt, also annotate its child response span
@@ -664,7 +848,12 @@ export class Runner {
               overridden: entry.overridden,
               decision: entry.decision,
               matchedPattern: entry.matchedPattern,
-              effectiveClass: entry.effectiveClass
+              effectiveClass: entry.effectiveClass,
+              toolSchemaDrift: entry.toolSchemaDrift,
+              recordedToolsHash: entry.recordedToolsHash,
+              currentToolsHash: entry.currentToolsHash,
+              transientRetry: entry.transientRetry,
+              appliedInferenceOverrides: entry.appliedInferenceOverrides
             });
             annotatedSpans.add(childResponse.spanId);
           }
@@ -708,6 +897,11 @@ export class Runner {
           decision: entry.decision,
           matchedPattern: entry.matchedPattern,
           effectiveClass: entry.effectiveClass,
+          toolSchemaDrift: entry.toolSchemaDrift,
+          recordedToolsHash: entry.recordedToolsHash,
+          currentToolsHash: entry.currentToolsHash,
+          transientRetry: entry.transientRetry,
+          appliedInferenceOverrides: entry.appliedInferenceOverrides,
           payloadText: (entry.overridden || (options?.mode === "fork" && entry.replaySource === "live")) && options?.forkOverrides?.promptText
             ? options.forkOverrides.promptText
             : undefined

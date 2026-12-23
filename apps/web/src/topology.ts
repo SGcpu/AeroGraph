@@ -89,18 +89,9 @@ export function resolveLogicalStateKey(event: TraceEvent): {
     };
   }
 
-  // 3. Actor name/id from canonical schema
-  if (event.actor?.name && event.actor.name.trim()) {
-    return {
-      key: `actor:${event.actor.name}`,
-      label: event.actor.name,
-      kind: event.actor.kind === "tool" ? "tool" : "agent"
-    };
-  }
-
-  // 4. Specific tool call or tool result
+  // 3. Specific tool call or tool result (check before actor.name so single-actor workflows still separate tools!)
   if (event.kind === "tool_call" || event.kind === "tool_result") {
-    const toolName = payload.name || payload.tool || payload.toolName || event.actor?.id || "tool";
+    const toolName = payload.name || payload.tool || payload.toolName || event.title || event.actor?.id || "tool";
     return {
       key: `tool:${toolName}`,
       label: String(toolName),
@@ -108,9 +99,9 @@ export function resolveLogicalStateKey(event: TraceEvent): {
     };
   }
 
-  // 5. Retriever operation
+  // 4. Retriever operation
   if (event.kind === "retriever") {
-    const retrieverName = payload.retriever || payload.source || "vector_search";
+    const retrieverName = payload.retriever || payload.source || event.title || "vector_search";
     return {
       key: `retriever:${retrieverName}`,
       label: String(retrieverName),
@@ -118,7 +109,7 @@ export function resolveLogicalStateKey(event: TraceEvent): {
     };
   }
 
-  // 6. Checkpoint snapshot
+  // 5. Checkpoint / state snapshot
   if (event.kind === "checkpoint" || event.kind === "state_snapshot") {
     return {
       key: "state:checkpoint",
@@ -127,9 +118,38 @@ export function resolveLogicalStateKey(event: TraceEvent): {
     };
   }
 
-  // 7. LLM prompt/response
+  // 6. Human input turn
+  if (event.kind === "human_input") {
+    return {
+      key: "state:human_input",
+      label: "Human Input",
+      kind: "state"
+    };
+  }
+
+  // 7. LLM prompt/response: group paired Prompt + "X Response" by normalized step title when titled
   if (event.kind === "prompt" || event.kind === "response") {
-    const model = payload.model || (event as any).telemetry?.model?.name || "llm";
+    if (event.title && event.title.trim()) {
+      const stepName = event.title.replace(/\s+Response$/i, "").trim();
+      if (stepName) {
+        return {
+          key: `llm:${stepName}`,
+          label: stepName,
+          kind: "llm"
+        };
+      }
+    }
+    if (event.actor?.name && event.actor.name.trim()) {
+      return {
+        key: `actor:${event.actor.name}`,
+        label: event.actor.name,
+        kind: "agent"
+      };
+    }
+    const model =
+      typeof payload.model === "string"
+        ? payload.model
+        : payload.model?.name || (event as any).telemetry?.model?.name || "llm";
     return {
       key: `llm:${model}`,
       label: String(model),
@@ -137,7 +157,25 @@ export function resolveLogicalStateKey(event: TraceEvent): {
     };
   }
 
-  // 8. Actor ID fallback
+  // 8. Named note / workflow root
+  if (event.kind === "note" && event.title && event.title.trim()) {
+    return {
+      key: `note:${event.title.trim()}`,
+      label: event.title.trim(),
+      kind: "state"
+    };
+  }
+
+  // 9. Actor name/id from canonical schema
+  if (event.actor?.name && event.actor.name.trim()) {
+    return {
+      key: `actor:${event.actor.name}`,
+      label: event.actor.name,
+      kind: event.actor.kind === "tool" ? "tool" : "agent"
+    };
+  }
+
+  // 10. Actor ID fallback
   if (event.actor?.id && event.actor.id !== "system" && event.actor.id !== "user") {
     return {
       key: `actor:${event.actor.id}`,
@@ -146,7 +184,7 @@ export function resolveLogicalStateKey(event: TraceEvent): {
     };
   }
 
-  // 9. Generic semantic fallback
+  // 11. Generic semantic fallback
   return {
     key: `state:${event.kind}`,
     label: event.kind.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
@@ -267,7 +305,36 @@ export function buildTopologyGraph(
 
   const edgeMap = new Map<string, EdgeAccumulator>();
   const seenStatesSoFar = new Set<string>();
+  const spanToStateKey = new Map<string, string>();
+  const spanEndMsByParent = new Map<string, number>();
+  for (const ev of visualEvents) {
+    spanToStateKey.set(ev.spanId, resolveLogicalStateKey(ev).key);
+    if (ev.parentSpanId && ev.kind === "response") {
+      spanEndMsByParent.set(ev.parentSpanId, new Date(ev.occurredAt).getTime());
+    }
+  }
+
+  const addEdge = (source: string, target: string, isCycle: boolean, triggers: string[]) => {
+    const edgeId = `${source}->${target}`;
+    if (!edgeMap.has(edgeId)) {
+      if (isCycle) totalLoops += 1;
+      edgeMap.set(edgeId, {
+        source,
+        target,
+        count: 1,
+        isLoop: isCycle,
+        labels: new Set(triggers)
+      });
+    } else {
+      const acc = edgeMap.get(edgeId)!;
+      acc.count += 1;
+      triggers.forEach((t) => acc.labels.add(t));
+    }
+  };
+
   let totalLoops = 0;
+  let activeParallelWave: string[] = [];
+  let waveParentSpanId: string | null = null;
 
   for (let i = 0; i < visualEvents.length; i++) {
     const currentEvent = visualEvents[i];
@@ -276,42 +343,65 @@ export function buildTopologyGraph(
     if (i > 0) {
       const prevEvent = visualEvents[i - 1];
       const prevKey = resolveLogicalStateKey(prevEvent).key;
+      const currentPayload = (currentEvent as any).payload ?? {};
+      const triggers: string[] = Array.isArray(currentPayload.triggers) ? currentPayload.triggers.map(String) : [];
 
-      if (prevKey !== currentKey) {
-        const edgeId = `${prevKey}->${currentKey}`;
-        const isCycle = seenStatesSoFar.has(currentKey);
+      // Paired child completion (e.g. response -> its prompt, tool_result -> its tool_call) belongs to currentKey, not a cross-node edge!
+      const parentStateKey = currentEvent.parentSpanId ? spanToStateKey.get(currentEvent.parentSpanId) : undefined;
+      const isPairedChildCompletion =
+        Boolean(parentStateKey && parentStateKey === currentKey) &&
+        (currentEvent.kind === "response" || currentEvent.kind === "tool_result");
 
-        const currentPayload = (currentEvent as any).payload ?? {};
-        const triggers: string[] = Array.isArray(currentPayload.triggers) ? currentPayload.triggers.map(String) : [];
+      if (!isPairedChildCompletion) {
+        if (prevKey !== currentKey) {
+          const shareParent =
+            Boolean(currentEvent.parentSpanId) &&
+            currentEvent.parentSpanId === prevEvent.parentSpanId &&
+            spanToStateKey.has(currentEvent.parentSpanId!);
+          const prevEndMs = spanEndMsByParent.get(prevEvent.spanId);
+          const curStartMs = new Date(currentEvent.occurredAt).getTime();
+          const isParallelSibling =
+            shareParent &&
+            currentEvent.kind === "prompt" &&
+            prevEvent.kind === "prompt" &&
+            (prevEndMs == null || curStartMs < prevEndMs);
 
-        if (!edgeMap.has(edgeId)) {
-          if (isCycle) totalLoops += 1;
-          edgeMap.set(edgeId, {
-            source: prevKey,
-            target: currentKey,
-            count: 1,
-            isLoop: isCycle,
-            labels: new Set(triggers)
-          });
+          if (isParallelSibling) {
+            const parentKey = spanToStateKey.get(currentEvent.parentSpanId!)!;
+            if (activeParallelWave.length === 0 || waveParentSpanId !== currentEvent.parentSpanId) {
+              activeParallelWave = [prevKey];
+              waveParentSpanId = currentEvent.parentSpanId ?? null;
+            }
+            if (!activeParallelWave.includes(currentKey)) {
+              activeParallelWave.push(currentKey);
+            }
+            if (parentKey !== currentKey) {
+              addEdge(parentKey, currentKey, false, triggers);
+            }
+          } else {
+            if (activeParallelWave.length > 1) {
+              // Fan-in from all parallel wave nodes into the converging node
+              for (const waveKey of activeParallelWave) {
+                if (waveKey !== currentKey) {
+                  addEdge(waveKey, currentKey, seenStatesSoFar.has(currentKey), triggers);
+                }
+              }
+              activeParallelWave = [];
+              waveParentSpanId = null;
+            } else {
+              const isCycle = seenStatesSoFar.has(currentKey);
+              addEdge(prevKey, currentKey, isCycle, triggers);
+            }
+          }
         } else {
-          const acc = edgeMap.get(edgeId)!;
-          acc.count += 1;
-          triggers.forEach((t) => acc.labels.add(t));
-        }
-      } else {
-        // Self loop transition
-        const edgeId = `${currentKey}->${currentKey}`;
-        if (!edgeMap.has(edgeId)) {
-          totalLoops += 1;
-          edgeMap.set(edgeId, {
-            source: currentKey,
-            target: currentKey,
-            count: 1,
-            isLoop: true,
-            labels: new Set(["retry/cycle"])
-          });
-        } else {
-          edgeMap.get(edgeId)!.count += 1;
+          const isPairedStep =
+            currentEvent.parentSpanId === prevEvent.spanId ||
+            (prevEvent.kind === "prompt" && currentEvent.kind === "response") ||
+            (prevEvent.kind === "tool_call" && currentEvent.kind === "tool_result");
+
+          if (!isPairedStep) {
+            addEdge(currentKey, currentKey, true, []);
+          }
         }
       }
     }
@@ -403,44 +493,45 @@ export function buildTopologyGraph(
       : true;
     const edgeDimmed = activeFocus ? !isConnectedToFocus : false;
 
-    // Handles orientation
-    const sourceHandle = orientation === "LR" ? "source-right" : "source-bottom";
-    const targetHandle = orientation === "LR" ? "target-left" : "target-top";
+    // Handles orientation — route self-loops outside card (right -> top) instead of cutting through card center
+    const isSelfLoop = edge.source === edge.target;
+    const sourceHandle = isSelfLoop ? "source-right" : orientation === "LR" ? "source-right" : "source-bottom";
+    const targetHandle = isSelfLoop ? "target-top" : orientation === "LR" ? "target-left" : "target-top";
 
     edges.push({
       id: `topo-${edgeId}`,
       source: edge.source,
       target: edge.target,
-      sourceHandle: edge.isLoop ? "source-bottom" : sourceHandle,
-      targetHandle: edge.isLoop ? "target-top" : targetHandle,
-      animated: isConnectedToFocus,
+      type: "smoothstep",
+      sourceHandle,
+      targetHandle,
       label: displayLabel || undefined,
       labelStyle: {
-        fill: edgeDimmed ? "#475569" : edge.isLoop ? "#c084fc" : "#0d9488",
-        fontWeight: 700,
+        fill: edgeDimmed ? "var(--text-muted)" : edge.isLoop ? "#F59E0B" : "var(--text-secondary)",
+        fontWeight: 600,
         fontSize: 10,
-        fontFamily: "var(--font-mono, monospace)"
+        fontFamily: "var(--font-mono)"
       },
       labelBgStyle: {
-        fill: "rgba(15, 23, 42, 0.94)",
+        fill: "var(--bg-panel)",
+        stroke: "var(--border-hairline)",
         rx: 4,
         ry: 4
       },
       labelBgPadding: [4, 2],
       style: {
         stroke: edgeDimmed
-          ? "rgba(100, 116, 139, 0.2)"
+          ? "#27272A"
           : edge.isLoop
-          ? "#a855f7"
-          : "#14b8a6",
-        strokeWidth: isConnectedToFocus ? (edge.isLoop ? 3 : 2.5) : 1.5,
-        strokeDasharray: edge.isLoop ? "5 4" : undefined,
-        opacity: edgeDimmed ? 0.25 : 1
+          ? "#F59E0B"
+          : "#3F3F46",
+        strokeWidth: isConnectedToFocus ? 2 : 1.5,
+        opacity: edgeDimmed ? 0.3 : 1
       },
       zIndex: isConnectedToFocus ? 300 : edge.isLoop ? 200 : 100,
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        color: edgeDimmed ? "#475569" : edge.isLoop ? "#a855f7" : "#14b8a6",
+        color: edgeDimmed ? "#27272A" : edge.isLoop ? "#F59E0B" : "#3F3F46",
         width: 14,
         height: 14
       }
@@ -566,22 +657,22 @@ export function buildTrajectoryPathGraph(
         id: `path-${prevStepId}->${stepId}`,
         source: prevStepId,
         target: stepId,
+        type: "smoothstep",
         sourceHandle,
         targetHandle,
-        animated: true,
         label: triggers[0] ? `↳ ${triggers[0]}` : undefined,
         labelStyle: {
-          fill: "#0d9488",
-          fontWeight: 700,
+          fill: "var(--text-secondary)",
+          fontWeight: 600,
           fontSize: 10,
-          fontFamily: "var(--font-mono, monospace)"
+          fontFamily: "var(--font-mono)"
         },
-        labelBgStyle: { fill: "rgba(15, 23, 42, 0.94)", rx: 4, ry: 4 },
+        labelBgStyle: { fill: "var(--bg-panel)", stroke: "var(--border-hairline)", rx: 4, ry: 4 },
         labelBgPadding: [4, 2],
-        style: { stroke: "#14b8a6", strokeWidth: 2.5 },
+        style: { stroke: "#52525B", strokeWidth: 1.5 },
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: "#14b8a6",
+          color: "#52525B",
           width: 14,
           height: 14
         }

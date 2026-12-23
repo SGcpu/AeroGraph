@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../apps/web/public/schemas/aerograph-replay-yaml.schema.json
+fast_forward_sleeps: false
+
+tools:
+  - match: "https://openrouter.ai/*"
+    class: "replay_safe"
+  - match: "https://api.openai.com/*"
+    class: "replay_safe"
+  - match: "https://api.anthropic.com/*"
+    class: "replay_safe"
+  - match: "https://generativelanguage.googleapis.com/*"
+    class: "replay_safe"

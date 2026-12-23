@@ -14,6 +14,7 @@ import {
   type TraceAnalysis,
   type TraceStats,
   type ModelBreakdownEntry,
+  type InferenceOverrides,
   type RunMode,
   type RunStatus,
   type GetRunResponse
@@ -21,6 +22,7 @@ import {
 import { nanoid } from "nanoid";
 import { diffTraceEvents } from "./diff/index";
 import { analyzeTrace as analyzeTraceEvents } from "./analysis/index";
+import { loadSpanRequestConfig } from "./replay/requestConfig.js";
 
 export type CreateRunInput = {
   runId?: string;
@@ -54,6 +56,11 @@ export type ReplayAnnotationInput = {
   matchedPattern?: string | null;
   effectiveClass?: string | null;
   payloadText?: string | null;
+  toolSchemaDrift?: boolean | null;
+  recordedToolsHash?: string | null;
+  currentToolsHash?: string | null;
+  transientRetry?: boolean | null;
+  appliedInferenceOverrides?: Record<string, unknown> | null;
 };
 
 export type ForkTraceInput = {
@@ -61,6 +68,7 @@ export type ForkTraceInput = {
   forkFromSpanId: string;
   overrides?: {
     promptText?: string;
+    inferenceOverrides?: InferenceOverrides;
   };
 };
 
@@ -93,7 +101,19 @@ export class SqliteTraceStore {
     const usageInputTokens: number | null = e.payload?.usage?.inputTokens ?? null;
     const usageOutputTokens: number | null = e.payload?.usage?.outputTokens ?? null;
     const usageTotalTokens: number | null = e.payload?.usage?.totalTokens ?? null;
-    const usageCachedTokens: number | null = e.payload?.usage?.cachedTokens ?? null;
+    const usageCachedTokens: number | null =
+      e.payload?.usage?.cachedInputTokens ??
+      e.payload?.usage?.cachedTokens ??
+      e.payload?.usage?.cached_tokens ??
+      e.payload?.usage?.cache_read_input_tokens ??
+      e.payload?.usage?.prompt_tokens_details?.cached_tokens ??
+      null;
+    const usageReasoningTokens: number | null =
+      e.payload?.usage?.reasoningTokens ??
+      e.payload?.usage?.reasoning_tokens ??
+      e.payload?.usage?.thinking_tokens ??
+      e.payload?.usage?.completion_tokens_details?.reasoning_tokens ??
+      null;
     const durationMs: number | null = e.durationMs ?? null;
     const projectId: string | null = e.projectId ?? null;
     const environment: string | null = e.environment ?? null;
@@ -103,10 +123,10 @@ export class SqliteTraceStore {
       INSERT INTO events (
         trace_id, span_id, parent_span_id, occurred_at, kind, event_data,
         model_name, model_provider, model_version,
-        usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cached_tokens,
+        usage_input_tokens, usage_output_tokens, usage_total_tokens, usage_cached_tokens, usage_reasoning_tokens,
         duration_ms, project_id, environment, tags_json
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
@@ -123,6 +143,7 @@ export class SqliteTraceStore {
       usageOutputTokens,
       usageTotalTokens,
       usageCachedTokens,
+      usageReasoningTokens,
       durationMs,
       projectId,
       environment,
@@ -138,7 +159,14 @@ export class SqliteTraceStore {
         MAX(occurred_at) as updated_at, 
         COUNT(*) as event_count,
         MAX(project_id) as project_id,
-        MAX(environment) as environment
+        MAX(environment) as environment,
+        SUM(COALESCE(usage_total_tokens, 0)) as total_tokens,
+        SUM(CASE WHEN replay_source = 'cache' THEN COALESCE(usage_total_tokens, 0) ELSE 0 END) as explicit_cached_tokens,
+        SUM(CASE WHEN replay_source = 'live' THEN COALESCE(usage_total_tokens, 0) ELSE 0 END) as explicit_live_tokens,
+        SUM(COALESCE(usage_cached_tokens, 0)) as kv_cached_tokens,
+        SUM(COALESCE(duration_ms, 0)) as sum_duration_ms,
+        MAX(model_name) as primary_model,
+        SUM(CASE WHEN kind = 'error' OR json_extract(event_data, '$.status') = 'error' THEN 1 ELSE 0 END) as event_error_count
       FROM events
     `;
 
@@ -184,7 +212,7 @@ export class SqliteTraceStore {
 
       const runRow = this.db
         .prepare(
-          "SELECT run_id, mode, cassette_run_id, parent_trace_id FROM replay_runs WHERE trace_id = ? ORDER BY created_at DESC LIMIT 1"
+          "SELECT run_id, mode, status, cassette_run_id, parent_trace_id FROM replay_runs WHERE trace_id = ? ORDER BY created_at DESC LIMIT 1"
         )
         .get(r.trace_id) as any;
 
@@ -192,6 +220,40 @@ export class SqliteTraceStore {
       const forkedFromSpanId = (derivation?.forked_from_span_id && derivation.forked_from_span_id.length > 0)
         ? derivation.forked_from_span_id
         : (parentTraceId ? "root" : undefined);
+
+      const isTombstone = r.span_id === "tombstone";
+      let loopCount = 0;
+      if (!isTombstone && r.event_count >= 3) {
+        try {
+          const evRows = this.db
+            .prepare("SELECT event_data FROM events WHERE trace_id = ? ORDER BY id ASC")
+            .all(r.trace_id) as any[];
+          const evs = evRows.map((er) => JSON.parse(er.event_data) as TraceEvent);
+          loopCount = analyzeTraceEvents(evs).loops.length;
+        } catch {
+          loopCount = 0;
+        }
+      }
+
+      const mode = runRow?.mode ?? (parentTraceId ? "fork" : "record");
+      const totalTokens = Number(r.total_tokens ?? 0);
+      const explicitCached = Number(r.explicit_cached_tokens ?? 0);
+      const explicitLive = Number(r.explicit_live_tokens ?? 0);
+      const kvCached = Number(r.kv_cached_tokens ?? 0);
+      let cachedTokens = kvCached;
+      if (mode === "replay") {
+        cachedTokens = Math.max(cachedTokens, Math.max(0, totalTokens - explicitLive));
+      } else if (mode === "fork") {
+        cachedTokens = Math.max(cachedTokens, explicitCached);
+      }
+
+      const wallClockMs = Math.max(
+        0,
+        new Date(r.updated_at).getTime() - new Date(r.created_at).getTime()
+      );
+      const sumDurationMs = Number(r.sum_duration_ms ?? 0);
+      const errorCount =
+        Number(r.event_error_count ?? 0) + (runRow?.status === "failed" ? 1 : 0);
 
       return {
         traceId: r.trace_id,
@@ -219,7 +281,20 @@ export class SqliteTraceStore {
           : {}),
         ...(r.project_id ? { projectId: r.project_id } : {}),
         ...(r.environment ? { environment: r.environment } : {}),
-        ...(r.span_id === 'tombstone' ? { isDeleted: true } : {})
+        ...(isTombstone ? { isDeleted: true } : {}),
+        ...(!isTombstone
+          ? {
+              summary: {
+                errorCount,
+                loopCount,
+                totalTokens,
+                cachedTokens,
+                totalDurationMs: sumDurationMs > 0 ? sumDurationMs : wallClockMs,
+                wallClockMs,
+                ...(r.primary_model ? { primaryModel: String(r.primary_model) } : {})
+              }
+            }
+          : {})
       };
     });
 
@@ -601,6 +676,76 @@ export class SqliteTraceStore {
 
     let statsDelta: any = undefined;
     let loopDelta: any = undefined;
+    let configDiff: Array<{ param: string; from?: unknown; to?: unknown }> | undefined = undefined;
+    let appliedInferenceOverrides: InferenceOverrides | undefined = undefined;
+
+    // Extract fork inference overrides & compute compact configDiff against parent span
+    try {
+      const childDeriv =
+        bDerivation?.parent_trace_id === aId
+          ? (this.db
+              .prepare("SELECT forked_from_span_id, overrides_json FROM trace_derivations WHERE child_trace_id = ?")
+              .get(bId) as any)
+          : null;
+      if (childDeriv?.overrides_json) {
+        const parsedOvr = JSON.parse(childDeriv.overrides_json);
+        const inf: InferenceOverrides | undefined = parsedOvr?.inferenceOverrides;
+        if (inf && typeof inf === "object") {
+          appliedInferenceOverrides = inf;
+          const entries: Array<{ param: string; from?: unknown; to?: unknown }> = [];
+          const aSpan: any = aTrace.events.find((e) => e.spanId === childDeriv.forked_from_span_id);
+          const aResp: any = aTrace.events.find((e) => e.parentSpanId === childDeriv.forked_from_span_id && e.kind === "response");
+
+          // Pull actual recorded baseline request params from parent cassette so `from -> to` is exact
+          let baseCfg: any = null;
+          try {
+            const parentRun = this.getRunByTraceId(aId);
+            if (parentRun?.projectRoot) {
+              const candidateIds = [parentRun.runId, parentRun.cassetteRunId, aId].filter(
+                (v): v is string => typeof v === "string" && v.length > 0
+              );
+              const loaded = loadSpanRequestConfig(
+                parentRun.projectRoot,
+                candidateIds,
+                childDeriv.forked_from_span_id,
+                aSpan?.requestKey ?? null
+              );
+              if (loaded.available) baseCfg = loaded;
+            }
+          } catch {
+            // non-blocking
+          }
+
+          const baselineModel = baseCfg?.model ?? aSpan?.payload?.model?.name ?? aResp?.payload?.model?.name ?? null;
+          if (inf.model !== undefined && inf.model !== baselineModel) {
+            entries.push({ param: "model", from: baselineModel, to: inf.model });
+          }
+          if (inf.temperature !== undefined) {
+            entries.push({ param: "temperature", from: baseCfg?.temperature ?? null, to: inf.temperature });
+          }
+          if (inf.topP !== undefined) {
+            entries.push({ param: "topP", from: baseCfg?.topP ?? null, to: inf.topP });
+          }
+          if (inf.maxTokens !== undefined) {
+            entries.push({ param: "maxTokens", from: baseCfg?.maxTokens ?? null, to: inf.maxTokens });
+          }
+          if (inf.reasoningEffort !== undefined) {
+            entries.push({ param: "reasoningEffort", from: baseCfg?.reasoningEffort ?? null, to: inf.reasoningEffort });
+          }
+          if (inf.thinkingBudget !== undefined) {
+            entries.push({ param: "thinkingBudget", from: baseCfg?.thinkingBudget ?? null, to: inf.thinkingBudget });
+          }
+          if (inf.verbosity !== undefined) {
+            entries.push({ param: "verbosity", from: baseCfg?.verbosity ?? null, to: inf.verbosity });
+          }
+          if (entries.length > 0) {
+            configDiff = entries;
+          }
+        }
+      }
+    } catch {
+      // non-blocking
+    }
 
     try {
       const aStats = this.getTraceStats(aId);
@@ -632,7 +777,9 @@ export class SqliteTraceStore {
     return validateTraceDiffResult({
       ...result,
       ...(statsDelta ? { statsDelta } : {}),
-      ...(loopDelta ? { loopDelta } : {})
+      ...(loopDelta ? { loopDelta } : {}),
+      ...(configDiff ? { configDiff } : {}),
+      ...(appliedInferenceOverrides ? { appliedInferenceOverrides } : {})
     });
   }
 
@@ -647,17 +794,25 @@ export class SqliteTraceStore {
         SUM(usage_input_tokens)  AS totalInputTokens,
         SUM(usage_output_tokens) AS totalOutputTokens,
         SUM(usage_total_tokens)  AS totalTokens,
+        SUM(usage_cached_tokens) AS promptCacheHitTokens,
+        SUM(usage_reasoning_tokens) AS totalReasoningTokens,
         SUM(duration_ms)         AS totalDurationMs,
         GROUP_CONCAT(DISTINCT model_name) AS modelNames
       FROM events
       WHERE trace_id = ?
     `).get(traceId) as any;
 
-    // Query routing decisions from event_data
+    // Query routing decisions & tool-schema drift warnings from event_data
     const events = this.db.prepare("SELECT event_data FROM events WHERE trace_id = ?").all(traceId) as any[];
     let cacheHits = 0;
     let liveCalls = 0;
     let unclassifiedWarnings = 0;
+    const schemaDriftWarnings: Array<{
+      requestKey?: string;
+      recordedHash?: string;
+      currentHash?: string;
+      message: string;
+    }> = [];
 
     for (const r of events) {
       try {
@@ -666,6 +821,14 @@ export class SqliteTraceStore {
         else if (d.decision === "must_execute" || d.decision === "live_fork" || d.decision === "live_record") liveCalls++;
         if (d.matchedPattern === null && d.decision === "must_execute") {
           unclassifiedWarnings++;
+        }
+        if (d.toolSchemaDrift) {
+          schemaDriftWarnings.push({
+            ...(d.requestKey ? { requestKey: d.requestKey } : {}),
+            ...(d.recordedToolsHash ? { recordedHash: d.recordedToolsHash } : {}),
+            ...(d.currentToolsHash ? { currentHash: d.currentToolsHash } : {}),
+            message: `Tool schema changed since recording (${String(d.recordedToolsHash || "").slice(0, 8)} → ${String(d.currentToolsHash || "").slice(0, 8)})`
+          });
         }
       } catch {
         // ignore
@@ -688,6 +851,11 @@ export class SqliteTraceStore {
         cacheHits,
         liveCalls,
         unclassifiedWarnings
+      },
+      toolIntegrity: {
+        orphanedToolCalls: result.toolIntegrity?.orphanedToolCalls ?? [],
+        malformedToolArgs: result.toolIntegrity?.malformedToolArgs ?? [],
+        ...(schemaDriftWarnings.length > 0 ? { schemaDriftWarnings } : {})
       }
     };
 
@@ -717,6 +885,8 @@ export class SqliteTraceStore {
         SUM(usage_input_tokens)  AS totalInputTokens,
         SUM(usage_output_tokens) AS totalOutputTokens,
         SUM(usage_total_tokens)  AS totalTokens,
+        SUM(usage_cached_tokens) AS promptCacheHitTokens,
+        SUM(usage_reasoning_tokens) AS totalReasoningTokens,
         SUM(duration_ms)         AS totalDurationMs
       FROM events
       WHERE trace_id = ?
@@ -758,6 +928,7 @@ export class SqliteTraceStore {
         SUM(usage_input_tokens)  AS inputTokens,
         SUM(usage_output_tokens) AS outputTokens,
         SUM(usage_total_tokens)  AS totalTokens,
+        SUM(usage_reasoning_tokens) AS reasoningTokens,
         SUM(CASE WHEN replay_source = 'cache' THEN usage_total_tokens ELSE 0 END) AS explicitCachedTokens,
         SUM(CASE WHEN replay_source = 'live' THEN usage_total_tokens ELSE 0 END) AS explicitLiveTokens
       FROM events
@@ -797,6 +968,7 @@ export class SqliteTraceStore {
         ...(r.inputTokens != null ? { inputTokens: r.inputTokens } : {}),
         ...(r.outputTokens != null ? { outputTokens: r.outputTokens } : {}),
         ...(r.totalTokens != null ? { totalTokens: r.totalTokens } : {}),
+        ...(r.reasoningTokens != null ? { reasoningTokens: r.reasoningTokens } : {}),
         cachedTokens: mCached,
         liveTokens: mLive
       };
@@ -900,6 +1072,13 @@ export class SqliteTraceStore {
       }
     }
 
+    const promptCacheHitTokens: number | null = summary.promptCacheHitTokens ?? null;
+    const promptCacheHitRate: number | null =
+      promptCacheHitTokens != null && summary.totalInputTokens != null && summary.totalInputTokens > 0
+        ? Math.min(100, Math.round((promptCacheHitTokens / summary.totalInputTokens) * 1000) / 10)
+        : null;
+    const totalReasoningTokens: number | null = summary.totalReasoningTokens ?? null;
+
     return validateTraceStats({
       traceId,
       traceStartedAt: summary.traceStartedAt ?? null,
@@ -917,6 +1096,9 @@ export class SqliteTraceStore {
       cachedOutputTokens,
       cachedTotalTokens,
       savingsPercentage,
+      promptCacheHitTokens,
+      promptCacheHitRate,
+      totalReasoningTokens,
       totalDurationMs: summary.totalDurationMs ?? null,
       rootSpanDurationMs: rootSpanRow?.duration_ms ?? null,
       modelBreakdown
@@ -1139,6 +1321,13 @@ export class SqliteTraceStore {
     if (annotation.decision !== undefined) event.decision = annotation.decision;
     if (annotation.matchedPattern !== undefined) event.matchedPattern = annotation.matchedPattern;
     if (annotation.effectiveClass !== undefined) event.effectiveClass = annotation.effectiveClass;
+    if (annotation.toolSchemaDrift !== undefined) event.toolSchemaDrift = annotation.toolSchemaDrift;
+    if (annotation.recordedToolsHash !== undefined) event.recordedToolsHash = annotation.recordedToolsHash;
+    if (annotation.currentToolsHash !== undefined) event.currentToolsHash = annotation.currentToolsHash;
+    if (annotation.transientRetry !== undefined) event.transientRetry = annotation.transientRetry;
+    if (annotation.appliedInferenceOverrides !== undefined) {
+      event.appliedInferenceOverrides = annotation.appliedInferenceOverrides;
+    }
     if (annotation.payloadText !== undefined && annotation.payloadText !== null) {
       if (!event.payload) event.payload = {};
       event.payload.text = annotation.payloadText;

@@ -63,6 +63,21 @@ def main() -> None:
         print("ERROR: pythonCodegenSchema not found in artifact", file=sys.stderr)
         sys.exit(1)
 
+    # Zod v4 emits both `format: "date-time"` and a regex `pattern` on datetime strings;
+    # Pydantic v2 rejects Field(pattern=...) on AwareDatetime, so strip `pattern` when
+    # `format == "date-time"` before invoking datamodel-code-generator.
+    def _strip_datetime_patterns(node: object) -> None:
+        if isinstance(node, dict):
+            if node.get("format") == "date-time" and "pattern" in node:
+                del node["pattern"]
+            for v in node.values():
+                _strip_datetime_patterns(v)
+        elif isinstance(node, list):
+            for item in node:
+                _strip_datetime_patterns(item)
+
+    _strip_datetime_patterns(python_schema)
+
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".json", delete=False, encoding="utf-8"
     ) as temp_f:

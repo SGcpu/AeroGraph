@@ -68,7 +68,6 @@ export function ProjectConfigModal({ api, projectId, onClose }: ProjectConfigMod
 
       const res = await api.saveProjectConfig(payload);
       setStatusMessage({ text: `✓ Configuration saved and bound to project (${res.path || ".aerograph"})`, type: "success" });
-      // Reload config
       const refreshed = await api.getProjectConfig(projectId);
       if (refreshed?.config?.command) {
         setActiveCommand(Array.isArray(refreshed.config.command) ? refreshed.config.command.join(" ") : String(refreshed.config.command));
@@ -91,11 +90,8 @@ export function ProjectConfigModal({ api, projectId, onClose }: ProjectConfigMod
     <div
       style={{
         position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: "rgba(0, 0, 0, 0.65)",
+        inset: 0,
+        backgroundColor: "rgba(0, 0, 0, 0.72)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -106,27 +102,28 @@ export function ProjectConfigModal({ api, projectId, onClose }: ProjectConfigMod
     >
       <div
         style={{
-          backgroundColor: "#1e293b",
-          border: "1px solid rgba(255, 255, 255, 0.12)",
+          backgroundColor: "var(--bg-panel)",
+          border: "1px solid var(--border-strong)",
           borderRadius: "10px",
           width: "560px",
           maxWidth: "92vw",
-          padding: "24px",
-          boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.5)",
-          color: "#f8fafc",
+          padding: "22px",
+          boxShadow: "var(--shadow-md)",
+          color: "var(--text-primary)",
           display: "flex",
           flexDirection: "column",
-          gap: "16px"
+          gap: "14px",
+          fontFamily: "var(--font-sans)"
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 600, color: "#f8fafc" }}>
-              ⚙️ Project Agent Configuration {projectId ? `· ${projectId}` : ""}
+            <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 600, color: "var(--text-primary)" }}>
+              Project Agent Configuration {projectId ? `· ${projectId}` : ""}
             </h3>
-            <div style={{ fontSize: "12px", color: "#94a3b8", marginTop: "2px" }}>
-              {resolvedRoot ? `Root: ${resolvedRoot}` : "Configure or paste your agent execution command without manually managing YAML files."}
+            <div style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "3px" }}>
+              {resolvedRoot ? `Root: ${resolvedRoot}` : "Configure or paste your agent execution command."}
             </div>
           </div>
           <button
@@ -134,10 +131,10 @@ export function ProjectConfigModal({ api, projectId, onClose }: ProjectConfigMod
             style={{
               background: "transparent",
               border: "none",
-              color: "#94a3b8",
+              color: "var(--text-muted)",
               cursor: "pointer",
-              fontSize: "18px",
-              padding: "4px"
+              fontSize: "16px",
+              padding: "2px 4px"
             }}
           >
             ✕
@@ -147,103 +144,56 @@ export function ProjectConfigModal({ api, projectId, onClose }: ProjectConfigMod
         {/* Current status pill */}
         <div
           style={{
-            padding: "10px 14px",
-            backgroundColor: activeCommand ? "rgba(34, 197, 94, 0.1)" : "rgba(245, 158, 11, 0.1)",
-            border: `1px solid ${activeCommand ? "rgba(34, 197, 94, 0.25)" : "rgba(245, 158, 11, 0.25)"}`,
+            padding: "9px 12px",
+            backgroundColor: "var(--bg-surface)",
+            border: `1px solid ${activeCommand ? "rgba(16, 185, 129, 0.35)" : "rgba(245, 158, 11, 0.35)"}`,
             borderRadius: "6px",
             fontSize: "12px",
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between"
+            gap: "8px"
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <span style={{ fontSize: "14px" }}>{activeCommand ? "●" : "○"}</span>
-            <span>
-              {activeCommand ? (
-                <span>
-                  Active Command: <code style={{ color: "#38bdf8", fontFamily: "monospace" }}>{activeCommand}</code>
-                </span>
-              ) : (
-                <span style={{ color: "#f59e0b" }}>No agent command bound to project yet</span>
-              )}
+          <span style={{ color: activeCommand ? "var(--signal-cached)" : "var(--signal-fork)", fontSize: "10px" }}>●</span>
+          {activeCommand ? (
+            <span style={{ color: "var(--text-secondary)" }}>
+              Active Command: <code style={{ color: "var(--text-primary)" }}>{activeCommand}</code>
             </span>
-          </div>
+          ) : (
+            <span style={{ color: "var(--signal-fork)" }}>No agent command bound to project yet</span>
+          )}
         </div>
 
         {/* Quick Presets */}
         <div>
-          <div style={{ fontSize: "11px", fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "6px" }}>
+          <div style={{ fontSize: "10px", fontWeight: 600, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "6px" }}>
             Quick Presets
           </div>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              onClick={() => handleSetPreset("python examples/openrouter-langgraph-py/agent.py")}
-              style={{
-                fontSize: "11px",
-                padding: "4px 8px",
-                background: "rgba(255,255,255,0.05)",
-                border: "1px solid rgba(255,255,255,0.15)",
-                borderRadius: "4px",
-                color: "#e2e8f0",
-                cursor: "pointer"
-              }}
-            >
-              Python Example: <code style={{ color: "#38bdf8" }}>python examples/openrouter-langgraph-py/agent.py</code>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetPreset("uv run agent.py")}
-              style={{
-                fontSize: "11px",
-                padding: "4px 8px",
-                background: "rgba(255,255,255,0.05)",
-                border: "1px solid rgba(255,255,255,0.15)",
-                borderRadius: "4px",
-                color: "#e2e8f0",
-                cursor: "pointer"
-              }}
-            >
-              Python: <code style={{ color: "#38bdf8" }}>uv run agent.py</code>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetPreset("npm run start")}
-              style={{
-                fontSize: "11px",
-                padding: "4px 8px",
-                background: "rgba(255,255,255,0.05)",
-                border: "1px solid rgba(255,255,255,0.15)",
-                borderRadius: "4px",
-                color: "#e2e8f0",
-                cursor: "pointer"
-              }}
-            >
-              TypeScript: <code style={{ color: "#38bdf8" }}>npm run start</code>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetPreset("npx tsx agent.ts")}
-              style={{
-                fontSize: "11px",
-                padding: "4px 8px",
-                background: "rgba(255,255,255,0.05)",
-                border: "1px solid rgba(255,255,255,0.15)",
-                borderRadius: "4px",
-                color: "#e2e8f0",
-                cursor: "pointer"
-              }}
-            >
-              TypeScript: <code style={{ color: "#38bdf8" }}>npx tsx agent.ts</code>
-            </button>
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+            {[
+              { label: "Python Example", cmd: "python examples/openrouter-langgraph-py/agent.py" },
+              { label: "uv run", cmd: "uv run agent.py" },
+              { label: "npm start", cmd: "npm run start" },
+              { label: "npx tsx", cmd: "npx tsx agent.ts" }
+            ].map((p) => (
+              <button
+                key={p.cmd}
+                type="button"
+                onClick={() => handleSetPreset(p.cmd)}
+                className="btn"
+                style={{ fontSize: "11px", padding: "4px 8px" }}
+              >
+                <span style={{ color: "var(--text-muted)" }}>{p.label}:</span>
+                <code>{p.cmd}</code>
+              </button>
+            ))}
           </div>
         </div>
 
         {/* Form */}
         <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
           <div>
-            <label style={{ display: "block", fontSize: "12px", fontWeight: 500, marginBottom: "6px", color: "#cbd5e1" }}>
+            <label style={{ display: "block", fontSize: "12px", fontWeight: 500, marginBottom: "6px", color: "var(--text-primary)" }}>
               Agent Command or aerograph.project.yaml:
             </label>
             <textarea
@@ -253,20 +203,21 @@ export function ProjectConfigModal({ api, projectId, onClose }: ProjectConfigMod
               rows={7}
               style={{
                 width: "100%",
-                backgroundColor: "#0f172a",
-                border: "1px solid #334155",
+                backgroundColor: "var(--bg-surface)",
+                border: "1px solid var(--border-hairline)",
                 borderRadius: "6px",
                 padding: "10px 12px",
-                color: "#f8fafc",
+                color: "var(--text-primary)",
                 fontSize: "12px",
-                fontFamily: "monospace",
+                fontFamily: "var(--font-mono)",
                 resize: "vertical",
                 boxSizing: "border-box",
-                lineHeight: "1.4"
+                lineHeight: "1.45",
+                outline: "none"
               }}
             />
-            <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px" }}>
-              * You can enter a single line (e.g. <code>uv run agent.py</code>) or paste full YAML. It will be stored in <code>.aerograph/aerograph.project.yaml</code> automatically.
+            <div style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px" }}>
+              Enter a single line (e.g. <code>uv run agent.py</code>) or full YAML. Stored in <code>.aerograph/aerograph.project.yaml</code>.
             </div>
           </div>
 
@@ -274,46 +225,22 @@ export function ProjectConfigModal({ api, projectId, onClose }: ProjectConfigMod
             <div
               style={{
                 fontSize: "12px",
-                color: statusMessage.type === "success" ? "#22c55e" : "#ef4444",
+                color: statusMessage.type === "success" ? "var(--signal-cached)" : "var(--signal-error)",
                 padding: "8px 12px",
                 borderRadius: "6px",
-                backgroundColor: statusMessage.type === "success" ? "rgba(34, 197, 94, 0.1)" : "rgba(239, 68, 68, 0.1)"
+                backgroundColor: "var(--bg-surface)",
+                border: `1px solid ${statusMessage.type === "success" ? "rgba(16, 185, 129, 0.35)" : "rgba(239, 68, 68, 0.35)"}`
               }}
             >
               {statusMessage.text}
             </div>
           )}
 
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "8px" }}>
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                padding: "6px 14px",
-                backgroundColor: "transparent",
-                border: "1px solid #475569",
-                borderRadius: "6px",
-                color: "#cbd5e1",
-                cursor: "pointer",
-                fontSize: "12px"
-              }}
-            >
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "4px" }}>
+            <button type="button" onClick={onClose} className="btn">
               Close
             </button>
-            <button
-              type="submit"
-              disabled={saving || loading}
-              style={{
-                padding: "6px 16px",
-                backgroundColor: "#2563eb",
-                border: "none",
-                borderRadius: "6px",
-                color: "white",
-                cursor: saving || loading ? "not-allowed" : "pointer",
-                fontSize: "12px",
-                fontWeight: 500
-              }}
-            >
+            <button type="submit" disabled={saving || loading} className="btn-primary-cta">
               {saving ? "Saving..." : "Save & Bind to Project"}
             </button>
           </div>

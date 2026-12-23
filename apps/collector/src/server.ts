@@ -27,6 +27,7 @@ import { Runner } from "./replay/runner.js";
 import { createOrchestratorApp, loadProjectConfig, resolveDefaultProjectRoot } from "./replay/orchestrator.js";
 import { commandHasExistingScript, resolveCommandScriptPaths } from "./replay/commandResolver.js";
 import { cassetteExists } from "./replay/cassette.js";
+import { loadSpanRequestConfig } from "./replay/requestConfig.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -362,7 +363,9 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       projectRoot,
       cassetteRunId,
       virtualEnv,
-      executablePath
+      executablePath,
+      skipTransientErrors: Boolean(body.skipTransientErrors),
+      fastForwardSleeps: Boolean(body.fastForwardSleeps)
     }).catch((err) => {
       console.error(`[Server] Background replay run ${runId} failed:`, err);
     });
@@ -470,10 +473,17 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
 
     let childTraceId: string;
     try {
+      const mergedOverrides =
+        overrides || parseResult.data.inferenceOverrides
+          ? {
+              ...(overrides ?? {}),
+              ...(parseResult.data.inferenceOverrides ? { inferenceOverrides: parseResult.data.inferenceOverrides } : {})
+            }
+          : undefined;
       childTraceId = store.forkTrace({
         baseTraceId: traceId,
         forkFromSpanId,
-        overrides
+        overrides: mergedOverrides
       });
     } catch (err: any) {
       return res.status(400).json({ error: err?.message ?? String(err) });
@@ -503,7 +513,10 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       forkOverrides: overrides,
       virtualEnv,
       executablePath,
-      inboundOverrides: parseResult.data.inboundOverrides
+      inboundOverrides: parseResult.data.inboundOverrides,
+      skipTransientErrors: parseResult.data.skipTransientErrors,
+      fastForwardSleeps: parseResult.data.fastForwardSleeps,
+      inferenceOverrides: parseResult.data.inferenceOverrides
     }).catch((err) => {
       console.error(`[Server] Background ${executionMode} run ${runId} failed:`, err);
     });
@@ -513,6 +526,24 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       runId,
       status: "pending"
     });
+  });
+
+  app.get("/v1/traces/:traceId/spans/:spanId/request-config", (req, res) => {
+    const { traceId, spanId } = req.params;
+    const trace = store.getTrace(traceId);
+    if (!trace) {
+      return res.status(404).json({ error: "Trace not found" });
+    }
+    const span = trace.events.find((e) => e.spanId === spanId);
+    const linkedRun = store.getRunByTraceId(traceId);
+    const projectRoot = linkedRun?.projectRoot || resolveDefaultProjectRoot();
+    const candidateIds = [
+      linkedRun?.runId,
+      linkedRun?.cassetteRunId,
+      traceId
+    ].filter((v): v is string => typeof v === "string" && v.length > 0);
+    const config = loadSpanRequestConfig(projectRoot, candidateIds, spanId, (span as any)?.requestKey ?? null);
+    res.json(config);
   });
 
   app.get("/v1/traces/:traceId/lineage", (req, res) => {

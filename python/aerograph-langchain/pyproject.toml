@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aerograph-langchain"
-version = "0.5.3"
+version = "0.5.5"
 description = "LangChain callback adapter for AeroGraph — automatically record LangChain traces."
 readme = "README.md"
 license = { text = "Apache-2.0" }

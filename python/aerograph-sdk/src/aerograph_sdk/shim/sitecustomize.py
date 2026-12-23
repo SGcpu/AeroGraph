@@ -277,23 +277,75 @@ def _aerograph_input(prompt: Any = "") -> str:
             if state is not None and not state.get("waiting", True):
                 value = str(state.get("payload", ""))
                 break
-            time.sleep(0.2)
+            _original_time_sleep(0.2)
     else:
         value = _original_input(prompt)
 
     if rid:
+        run_seq: Optional[int] = None
+        try:
+            from aerograph_sdk.context import next_run_seq
+            run_seq = next_run_seq()
+        except Exception:
+            pass
+        inbound_body: dict[str, Any] = {
+            "channel": "stdin",
+            "turn": turn,
+            "prompt": prompt_str,
+            "payload": value,
+            "spanId": span_id,
+        }
+        if run_seq is not None:
+            inbound_body["runSeq"] = run_seq
         _http_json(
             "POST",
             f"{_orch_url()}/v1/runs/{rid}/inbound",
-            {
-                "channel": "stdin",
-                "turn": turn,
-                "prompt": prompt_str,
-                "payload": value,
-                "spanId": span_id,
-            },
+            inbound_body,
         )
     return value
+
+
+_original_time_sleep = time.sleep
+_original_asyncio_sleep: Optional[Callable[..., Any]] = None
+
+
+def _fast_forward_sleeps_enabled() -> bool:
+    """Return True only in replay/fork mode when AEROGRAPH_FAST_FORWARD_SLEEPS is enabled.
+    Strictly disabled in record mode so live retry backoffs behave normally."""
+    if _mode() not in ("replay", "fork"):
+        return False
+    val = (os.environ.get("AEROGRAPH_FAST_FORWARD_SLEEPS") or "").strip().lower()
+    return val in ("1", "true", "yes")
+
+
+def _aerograph_time_sleep(secs: float) -> None:
+    if _fast_forward_sleeps_enabled():
+        return
+    _original_time_sleep(secs)
+
+
+def _install_sleep_hooks() -> None:
+    global _original_asyncio_sleep
+    if _mode() not in ("replay", "fork"):
+        return
+    if getattr(time.sleep, "_aerograph_wrapped", False) is False:
+        _aerograph_time_sleep._aerograph_wrapped = True  # type: ignore[attr-defined]
+        time.sleep = _aerograph_time_sleep  # type: ignore[assignment]
+    try:
+        import asyncio
+        if _original_asyncio_sleep is None:
+            _original_asyncio_sleep = asyncio.sleep
+        if not getattr(asyncio.sleep, "_aerograph_wrapped", False):
+            @functools.wraps(_original_asyncio_sleep)
+            async def _aerograph_asyncio_sleep(delay: float, result: Any = None) -> Any:
+                if _fast_forward_sleeps_enabled():
+                    return await _original_asyncio_sleep(0, result=result)  # type: ignore[misc]
+                return await _original_asyncio_sleep(delay, result=result)  # type: ignore[misc]
+
+            _aerograph_asyncio_sleep._aerograph_wrapped = True  # type: ignore[attr-defined]
+            asyncio.sleep = _aerograph_asyncio_sleep  # type: ignore[assignment]
+    except Exception:
+        pass
 
 
 def _install_input_hook() -> None:
@@ -349,30 +401,38 @@ def _record_retrieval(provider: str, collection: str, query_key: str, query_args
     span_id = None
     branch_id = "root"
     local_seq = 0
+    run_seq: Optional[int] = None
     try:
-        from aerograph_sdk.context import get_current_branch_id, get_current_span_id, next_local_seq
+        from aerograph_sdk.context import get_current_branch_id, get_current_span_id, next_local_seq, next_run_seq
         span_id = get_current_span_id()
         branch_id = get_current_branch_id()
         local_seq = next_local_seq(branch_id)
+        run_seq = next_run_seq()
     except Exception:
         pass
+    ret_body: dict[str, Any] = {
+        "provider": provider,
+        "queryKey": query_key,
+        "collection": collection,
+        "queryArgs": query_args,
+        "result": result,
+        "spanId": span_id,
+        "branchId": branch_id,
+        "localSeq": local_seq,
+    }
+    if run_seq is not None:
+        ret_body["runSeq"] = run_seq
     _http_json(
         "POST",
         f"{_orch_url()}/v1/runs/{rid}/local-retrievals",
-        {
-            "provider": provider,
-            "queryKey": query_key,
-            "collection": collection,
-            "queryArgs": query_args,
-            "result": result,
-            "spanId": span_id,
-            "branchId": branch_id,
-            "localSeq": local_seq,
-        },
+        ret_body,
     )
 
 
-def _patch_httpx(mod: Any) -> None:
+def _patch_httpx(mod: Any) -> bool:
+    if not hasattr(mod, "Client") and not hasattr(mod, "AsyncClient"):
+        return False
+
     def _inject(req: Any) -> None:
         if _is_internal_url(str(getattr(req, "url", ""))):
             return
@@ -380,19 +440,25 @@ def _patch_httpx(mod: Any) -> None:
             if k not in req.headers:
                 req.headers[k] = v
 
+    patched = False
     if hasattr(mod, "Client"):
         def _sync_send(wrapped: Any, instance: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-            if args:
-                _inject(args[0])
+            req = args[0] if args else kwargs.get("request")
+            if req is not None:
+                _inject(req)
             return wrapped(*args, **kwargs)
         _wrap_func(mod.Client, "send", _sync_send)
+        patched = True
 
     if hasattr(mod, "AsyncClient"):
         async def _async_send(wrapped: Any, instance: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-            if args:
-                _inject(args[0])
+            req = args[0] if args else kwargs.get("request")
+            if req is not None:
+                _inject(req)
             return await wrapped(*args, **kwargs)
         _wrap_func(mod.AsyncClient, "send", _async_send)
+        patched = True
+    return patched
 
 
 def _patch_requests(mod: Any) -> None:
@@ -535,9 +601,10 @@ def _patch_concurrent(mod: Any) -> None:
         pass
 
 
-_PATCHERS: dict[str, Callable[[Any], None]] = {
-    "concurrent": _patch_concurrent,
+_PATCHERS: dict[str, Callable[[Any], Any]] = {
+    "concurrent.futures": _patch_concurrent,
     "httpx": _patch_httpx,
+    "httpx2": _patch_httpx,
     "requests": _patch_requests,
     "aiohttp": _patch_aiohttp,
     "chromadb": _patch_chromadb,
@@ -547,23 +614,24 @@ _PATCHERS: dict[str, Callable[[Any], None]] = {
 
 
 def _apply_patch(name: str, mod: Any) -> None:
-    if name in _PATCHED_MODULES:
+    if name in _PATCHED_MODULES or mod is None:
         return
     patcher = _PATCHERS.get(name)
     if patcher is not None:
-        _PATCHED_MODULES.add(name)
         try:
-            patcher(mod)
+            result = patcher(mod)
+            # Patchers that return False explicitly signal the module isn't ready yet.
+            if result is not False:
+                _PATCHED_MODULES.add(name)
         except Exception:
             pass
 
 
 class _AeroGraphImportHook:
-    """Stdlib MetaPathFinder that patches HTTP/vector modules right after import."""
+    """Stdlib MetaPathFinder that patches HTTP/vector modules right after the target module finishes exec."""
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
-        root = fullname.split(".", 1)[0]
-        if root not in _PATCHERS or root in _PATCHED_MODULES:
+        if fullname not in _PATCHERS or fullname in _PATCHED_MODULES:
             return None
         # Temporarily remove self to resolve real spec
         try:
@@ -577,7 +645,7 @@ class _AeroGraphImportHook:
             if orig_exec is not None:
                 def _exec_and_patch(module: Any) -> None:
                     orig_exec(module)
-                    _apply_patch(root, sys.modules.get(root, module))
+                    _apply_patch(fullname, sys.modules.get(fullname, module))
                 spec.loader.exec_module = _exec_and_patch  # type: ignore[assignment]
         return spec
 
@@ -594,6 +662,7 @@ def _bootstrap() -> None:
     _chain_load_downstream_sitecustomize()
     _load_dotenv_with_proxy_precedence()
     _install_input_hook()
+    _install_sleep_hooks()
     _install_import_hooks()
 
 

@@ -107,13 +107,49 @@ def map_usage(raw: RawUsageInput) -> Optional[TelemetryUsage]:
         else raw.get("total_tokens")
     )
     cached_tokens = _to_nonneg_int(raw.get("cachedTokens"))
+    cached_input_tokens = _to_nonneg_int(
+        raw.get("cachedInputTokens")
+        if raw.get("cachedInputTokens") is not None
+        else raw.get("cached_tokens")
+        if raw.get("cached_tokens") is not None
+        else raw.get("cache_read_input_tokens")
+        if raw.get("cache_read_input_tokens") is not None
+        else cached_tokens
+    )
+    reasoning_tokens = _to_nonneg_int(
+        raw.get("reasoningTokens")
+        if raw.get("reasoningTokens") is not None
+        else raw.get("reasoning_tokens")
+        if raw.get("reasoning_tokens") is not None
+        else raw.get("thinking_tokens")
+    )
 
     # Derive totalTokens if missing but input+output are present
     if total_tokens is None and (input_tokens is not None or output_tokens is not None):
         total_tokens = (input_tokens or 0) + (output_tokens or 0)
 
+    # Infer hidden reasoning/thinking tokens when omitted by OpenAI-compat gateways (e.g. Gemini compat)
+    if (
+        reasoning_tokens is None
+        and total_tokens is not None
+        and input_tokens is not None
+        and output_tokens is not None
+        and total_tokens > input_tokens + output_tokens
+    ):
+        reasoning_tokens = total_tokens - input_tokens - output_tokens
+
     # All fields None → nothing useful to emit
-    if all(v is None for v in (input_tokens, output_tokens, total_tokens, cached_tokens)):
+    if all(
+        v is None
+        for v in (
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            cached_tokens,
+            cached_input_tokens,
+            reasoning_tokens,
+        )
+    ):
         return None
 
     try:
@@ -122,9 +158,58 @@ def map_usage(raw: RawUsageInput) -> Optional[TelemetryUsage]:
             outputTokens=output_tokens,
             totalTokens=total_tokens,
             cachedTokens=cached_tokens,
+            cachedInputTokens=cached_input_tokens,
+            reasoningTokens=reasoning_tokens,
         )
     except Exception:
         return None
+
+
+def extract_provider_usage(raw_payload: dict) -> Optional[TelemetryUsage]:
+    """Extract normalized TelemetryUsage (including prompt-cache and reasoning tokens)
+    from OpenAI, Anthropic, or Gemini response payloads."""
+    if not isinstance(raw_payload, dict):
+        return None
+    u = raw_payload.get("usage")
+    if isinstance(u, dict):
+        prompt_details = u.get("prompt_tokens_details") or {}
+        input_details = u.get("input_tokens_details") or {}
+        completion_details = u.get("completion_tokens_details") or {}
+        output_details = u.get("output_tokens_details") or {}
+        return map_usage(
+            {
+                "inputTokens": u.get("inputTokens", u.get("input_tokens", u.get("prompt_tokens"))),
+                "outputTokens": u.get("outputTokens", u.get("output_tokens", u.get("completion_tokens"))),
+                "totalTokens": u.get("totalTokens", u.get("total_tokens")),
+                "cachedTokens": u.get("cachedTokens"),
+                "cachedInputTokens": (
+                    u.get("cachedInputTokens")
+                    or u.get("cached_tokens")
+                    or u.get("cache_read_input_tokens")
+                    or prompt_details.get("cached_tokens")
+                    or input_details.get("cached_tokens")
+                ),
+                "reasoningTokens": (
+                    u.get("reasoningTokens")
+                    or u.get("reasoning_tokens")
+                    or u.get("thinking_tokens")
+                    or completion_details.get("reasoning_tokens")
+                    or output_details.get("reasoning_tokens")
+                ),
+            }
+        )
+    gm = raw_payload.get("usageMetadata") or raw_payload.get("usage_metadata")
+    if isinstance(gm, dict):
+        return map_usage(
+            {
+                "inputTokens": gm.get("promptTokenCount", gm.get("prompt_token_count")),
+                "outputTokens": gm.get("candidatesTokenCount", gm.get("candidates_token_count")),
+                "totalTokens": gm.get("totalTokenCount", gm.get("total_token_count")),
+                "cachedInputTokens": gm.get("cachedContentTokenCount", gm.get("cached_content_token_count")),
+                "reasoningTokens": gm.get("thoughtsTokenCount", gm.get("thoughts_token_count")),
+            }
+        )
+    return None
 
 
 # ─── Composite builder ─────────────────────────────────────────────────────

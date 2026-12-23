@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { inferenceOverridesSchema } from "./inference.js";
 
 export const runModeSchema = z.enum(["record", "replay", "fork"]);
 export type RunMode = z.infer<typeof runModeSchema>;
@@ -27,7 +28,13 @@ export const startRunRequestSchema = z.object({
   /** Optional: stdin mode ("inherit" for interactive CLI, "pipe" for headless UI/replay) */
   stdinMode: z.enum(["inherit", "pipe"]).optional(),
   /** Optional: edited human_input turns keyed by turn index */
-  inboundOverrides: z.record(z.string(), z.string()).optional()
+  inboundOverrides: z.record(z.string(), z.string()).optional(),
+  /** Optional: skip recorded transient HTTP errors (429/502/503/529) when a retry follows (v0.5.4) */
+  skipTransientErrors: z.boolean().optional(),
+  /** Optional: fast-forward sleep calls to 0ms in replay/fork mode (v0.5.4) */
+  fastForwardSleeps: z.boolean().optional(),
+  /** Optional: model swapping & inference parameter overrides for fork runs (v0.5.4 Step 5) */
+  inferenceOverrides: inferenceOverridesSchema.optional()
 });
 export type StartRunRequest = z.infer<typeof startRunRequestSchema>;
 
@@ -60,7 +67,11 @@ export type GetRunResponse = z.infer<typeof getRunResponseSchema>;
 /** POST /v1/traces/:traceId/replay — triggers replay of an existing recorded trace. */
 export const replayTraceRequestSchema = z.object({
   /** If omitted, replay uses the cassette linked to this trace (from run record). */
-  cassetteRunId: z.string().optional()
+  cassetteRunId: z.string().optional(),
+  /** Optional: skip recorded transient HTTP errors (429/502/503/529) when a retry follows (v0.5.4) */
+  skipTransientErrors: z.boolean().optional(),
+  /** Optional: fast-forward sleep calls to 0ms during replay (v0.5.4) */
+  fastForwardSleeps: z.boolean().optional()
 });
 export type ReplayTraceRequest = z.infer<typeof replayTraceRequestSchema>;
 
@@ -76,7 +87,13 @@ export const forkAndResumeRequestSchema = z.object({
   executablePath: z.string().optional().nullable(),
   entrypoint: z.string().optional().nullable(),
   mode: runModeSchema.optional(),
-  inboundOverrides: z.record(z.string(), z.string()).optional()
+  inboundOverrides: z.record(z.string(), z.string()).optional(),
+  /** Optional: skip recorded transient HTTP errors (429/502/503/529) when a retry follows (v0.5.4) */
+  skipTransientErrors: z.boolean().optional(),
+  /** Optional: fast-forward sleep calls to 0ms during fork replay (v0.5.4) */
+  fastForwardSleeps: z.boolean().optional(),
+  /** Optional: model swapping & inference parameter overrides for fork runs (v0.5.4 Step 5) */
+  inferenceOverrides: inferenceOverridesSchema.optional()
 });
 export type ForkAndResumeRequest = z.infer<typeof forkAndResumeRequestSchema>;
 
@@ -106,7 +123,8 @@ export const inboundRecordRequestSchema = z.object({
   turn: z.number().int().nonnegative(),
   prompt: z.string(),
   payload: z.string(),
-  spanId: z.string().nullable().optional()
+  spanId: z.string().nullable().optional(),
+  runSeq: z.number().int().positive().optional()
 });
 export type InboundRecordRequest = z.infer<typeof inboundRecordRequestSchema>;
 
@@ -118,7 +136,8 @@ export const localRetrievalRecordRequestSchema = z.object({
   result: z.record(z.string(), z.unknown()),
   spanId: z.string().nullable().optional(),
   branchId: z.string().nullable().optional(),
-  localSeq: z.number().int().nonnegative().optional()
+  localSeq: z.number().int().nonnegative().optional(),
+  runSeq: z.number().int().positive().optional()
 });
 export type LocalRetrievalRecordRequest = z.infer<typeof localRetrievalRecordRequestSchema>;
 

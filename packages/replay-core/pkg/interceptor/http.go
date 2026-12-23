@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"aerograph.dev/replay-core/pkg/core"
+	"aerograph.dev/replay-core/pkg/rewriter"
 	"aerograph.dev/replay-core/pkg/storage"
 )
 
@@ -56,6 +57,11 @@ type AnnotationEntry struct {
 	MatchedPattern     string  `json:"matchedPattern,omitempty"`
 	EffectiveClass     string  `json:"effectiveClass,omitempty"` // "replay_safe" | "must_execute"
 	Overridden         bool    `json:"overridden,omitempty"`
+	TransientRetry     bool    `json:"transientRetry,omitempty"`
+	ToolSchemaDrift         bool           `json:"toolSchemaDrift,omitempty"`
+	RecordedToolsHash       string         `json:"recordedToolsHash,omitempty"`
+	CurrentToolsHash        string         `json:"currentToolsHash,omitempty"`
+	AppliedInferenceParams  map[string]any `json:"appliedInferenceOverrides,omitempty"`
 }
 
 // MaskRegexRule defines a regex pattern and replacement for transient token masking.
@@ -77,7 +83,7 @@ func defaultNormalizationConfig() *NormalizationConfig {
 		StripHeaders: []string{"X-Request-Id", "Date", "Authorization", "X-Api-Key", "traceparent", "X-AeroGraph-*"},
 		MaskJSONKeys: []string{"session_id", "request_id", "timestamp", "created_at"},
 		MaskRegexes: []MaskRegexRule{
-			{Pattern: `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z?`, Replace: "[DYNAMIC_TIMESTAMP]"},
+			{Pattern: `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?`, Replace: "[DYNAMIC_TIMESTAMP]"},
 			{Pattern: `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`, Replace: "[DYNAMIC_UUID]"},
 		},
 	}
@@ -177,12 +183,13 @@ func StructuralRequestKey(branchId string, localSeq int, method, normalizedURL s
 	return hex.EncodeToString(h[:])
 }
 
-// OverrideConfig represents prompt/span substitutions supplied via --override-file.
+// OverrideConfig represents prompt/span and inference parameter substitutions supplied via --override-file.
 type OverrideConfig struct {
-	ForkFromSpanId     string            `json:"forkFromSpanId,omitempty"`
-	PromptText         string            `json:"promptText,omitempty"`
-	OriginalPromptText string            `json:"originalPromptText,omitempty"`
-	Overrides          map[string]string `json:"overrides,omitempty"`
+	ForkFromSpanId     string                       `json:"forkFromSpanId,omitempty"`
+	PromptText         string                       `json:"promptText,omitempty"`
+	OriginalPromptText string                       `json:"originalPromptText,omitempty"`
+	Overrides          map[string]string            `json:"overrides,omitempty"`
+	InferenceOverrides *rewriter.InferenceOverrides `json:"inferenceOverrides,omitempty"`
 }
 
 // RequestKey computes K(s) = SHA256(method ‖ normalizedUrl ‖ SHA256(body))
@@ -282,8 +289,9 @@ type HTTPInterceptor struct {
 	Mode              Mode
 	Storage           storage.Storage
 	CurrentRun        *core.Run
-	Fallback          bool // If true, call real network when no match is found
-	RealtimePlayback  bool // If true, chunked replay reader reconstructs recorded chunk timings
+	Fallback            bool // If true, call real network when no match is found
+	RealtimePlayback    bool // If true, chunked replay reader reconstructs recorded chunk timings
+	SkipTransientErrors bool // If true, replay skips transient 429/502/503/529 error steps when a retry follows
 	IgnoreHeaders     []string
 	IgnoreQueryParams []string
 	LiveHosts         []string // Host glob patterns that always go live (must_execute)
@@ -291,6 +299,16 @@ type HTTPInterceptor struct {
 	AnnotationLog     []AnnotationEntry
 	OverrideConfig    *OverrideConfig
 	overrideApplied   bool
+	overrideSpanId    string // tracks exact forked spanId so SDK retries (429/503) retain overrides
+	// Sticky live latch: once forkFromSpanId triggers live execution, every subsequent
+	// request on that diverged branch (or globally when no sibling pre-fork branches
+	// remain open) bypasses the parent cache unconditionally.
+	liveForkActive   bool
+	liveForkBranches map[string]bool
+	// Track exact executed steps during replay/fork so finalRun.Steps persists only
+	// [replayed pre-fork steps] + [new live post-fork steps].
+	replayedSteps []core.Step
+	liveSteps     []core.Step
 	// hashed index — populated on first replay RoundTrip from CurrentRun.Steps
 	cassetteIdx      *cassetteIndex
 	idxOnce          sync.Once
@@ -529,6 +547,45 @@ func extractAndStripAeroHeaders(req *http.Request) (spanId string, branchId stri
 
 // executeAndRecordLive executes an outbound live HTTP request, streaming chunks through to
 // the caller in real-time, while capturing, sanitizing, and persisting the step to the cassette.
+// ToolSchemaHash computes a deterministic SHA-256 hex digest of outbound `tools[]`
+// (or legacy `functions[]` / `tool_definitions[]`) in an LLM request payload.
+// Returns "" if no tool definitions are present.
+func ToolSchemaHash(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return ""
+	}
+	var defs any
+	for _, key := range []string{"tools", "tool_definitions", "functions"} {
+		if v, ok := payload[key]; ok && v != nil {
+			defs = v
+			break
+		}
+	}
+	if defs == nil {
+		return ""
+	}
+	canonical, err := json.Marshal(defs)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:])
+}
+
+// IsTransientHTTPStatus returns true for retryable upstream status codes (429, 502, 503, 529).
+func IsTransientHTTPStatus(statusCode int) bool {
+	switch statusCode {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, 529:
+		return true
+	default:
+		return false
+	}
+}
+
 func (i *HTTPInterceptor) executeAndRecordLive(
 	req *http.Request,
 	reqBodyBytes []byte,
@@ -539,7 +596,12 @@ func (i *HTTPInterceptor) executeAndRecordLive(
 	decision string,
 	effectiveClass string,
 	isOverridden bool,
+	appliedInferenceOverrides ...map[string]any,
 ) (*http.Response, error) {
+	var appliedInf map[string]any
+	if len(appliedInferenceOverrides) > 0 {
+		appliedInf = appliedInferenceOverrides[0]
+	}
 	startTime := time.Now()
 
 	resp, err := i.Transport.RoundTrip(req)
@@ -567,14 +629,16 @@ func (i *HTTPInterceptor) executeAndRecordLive(
 	onSuccess := func(respBody []byte, chunks [][]byte, chunkDelays []int64) {
 		latencyMs := float64(time.Since(startTime).Microseconds()) / 1000.0
 		streamingPreserved := isStreaming && len(chunks) > 1
+		isTransient := IsTransientHTTPStatus(resp.StatusCode)
 
 		httpStep := core.Step{
 			Type: core.StepTypeHTTP,
 			Request: &core.HTTPRequest{
-				Method:  req.Method,
-				URL:     sanitizeURL(req.URL.String()),
-				Headers: sanitizeHeaders(req.Header, i.IgnoreHeaders),
-				Body:    reqBodyBytes,
+				Method:          req.Method,
+				URL:             sanitizeURL(req.URL.String()),
+				Headers:         sanitizeHeaders(req.Header, i.IgnoreHeaders),
+				Body:            reqBodyBytes,
+				ToolsSchemaHash: ToolSchemaHash(reqBodyBytes),
 			},
 			Response: &core.HTTPResponse{
 				Status:             resp.Status,
@@ -590,6 +654,7 @@ func (i *HTTPInterceptor) executeAndRecordLive(
 				LocalSeq:           localSeq,
 				RecordedAt:         time.Now().UTC().Format(time.RFC3339Nano),
 				RecordLatencyMs:    latencyMs,
+				TransientRetry:     isTransient,
 			},
 		}
 
@@ -601,6 +666,9 @@ func (i *HTTPInterceptor) executeAndRecordLive(
 			if i.Storage != nil {
 				i.Storage.AppendStep(i.CurrentRun.RunID, httpStep)
 			}
+		}
+		if i.Mode == ModeReplay {
+			i.liveSteps = append(i.liveSteps, httpStep)
 		}
 
 		i.AnnotationLog = append(i.AnnotationLog, AnnotationEntry{
@@ -615,7 +683,9 @@ func (i *HTTPInterceptor) executeAndRecordLive(
 			StreamingPreserved: streamingPreserved,
 			Decision:           decision,
 			EffectiveClass:     effectiveClass,
-			Overridden:         isOverridden,
+			Overridden:             isOverridden,
+			TransientRetry:         isTransient,
+			AppliedInferenceParams: appliedInf,
 		})
 	}
 
@@ -747,6 +817,65 @@ func stripRolePrefix(s string) string {
 	return trimmed
 }
 
+type labeledRoleBlock struct {
+	role    string // "system" | "user" | "assistant"
+	content string
+}
+
+// parseLabeledRoleBlocks splits multi-role trace prompt text like:
+//   "system: ...\nuser: ..."
+// into separate role blocks so rewriting never duplicates `system:` into `user:`.
+func parseLabeledRoleBlocks(s string) []labeledRoleBlock {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	var blocks []labeledRoleBlock
+	var curRole string
+	var curLines []string
+
+	flush := func() {
+		if curRole != "" {
+			blocks = append(blocks, labeledRoleBlock{
+				role:    curRole,
+				content: strings.TrimSpace(strings.Join(curLines, "\n")),
+			})
+			curRole = ""
+			curLines = nil
+		}
+	}
+
+	for _, line := range lines {
+		lower := strings.ToLower(strings.TrimLeft(line, " \t"))
+		matched := ""
+		rest := ""
+		for _, p := range []struct {
+			prefix string
+			role   string
+		}{
+			{"system:", "system"},
+			{"user:", "user"},
+			{"human:", "user"},
+			{"assistant:", "assistant"},
+		} {
+			if strings.HasPrefix(lower, p.prefix) {
+				trimmed := strings.TrimLeft(line, " \t")
+				matched = p.role
+				rest = strings.TrimSpace(trimmed[len(p.prefix):])
+				break
+			}
+		}
+		if matched != "" {
+			flush()
+			curRole = matched
+			curLines = []string{rest}
+		} else if curRole != "" {
+			curLines = append(curLines, line)
+		} else {
+			return nil
+		}
+	}
+	flush()
+	return blocks
+}
+
 // RewriteRequestBodyPrompt inspects an outbound LLM request body and updates the prompt content.
 func RewriteRequestBodyPrompt(body []byte, originalPrompt, newPrompt string) ([]byte, bool) {
 	if len(body) == 0 || newPrompt == "" {
@@ -760,6 +889,42 @@ func RewriteRequestBodyPrompt(body []byte, originalPrompt, newPrompt string) ([]
 	if err := json.Unmarshal(body, &payload); err == nil {
 		// 1. Check for "messages" array (standard Chat Completions API)
 		if rawMsgs, ok := payload["messages"].([]any); ok && len(rawMsgs) > 0 {
+			// 1a. Multi-role labeled prompt (e.g. "system: ...\nuser: ...") — update only matching role message(s).
+			newBlocks := parseLabeledRoleBlocks(newPrompt)
+			if len(newBlocks) >= 2 {
+				origBlocks := parseLabeledRoleBlocks(originalPrompt)
+				changed := false
+				for bi, nb := range newBlocks {
+					// Skip unchanged role blocks when original blocks align (preserves dynamic system prompts).
+					if bi < len(origBlocks) && origBlocks[bi].role == nb.role && origBlocks[bi].content == nb.content {
+						continue
+					}
+					for i := len(rawMsgs) - 1; i >= 0; i-- {
+						m, ok := rawMsgs[i].(map[string]any)
+						if !ok {
+							continue
+						}
+						role, _ := m["role"].(string)
+						normRole := strings.ToLower(role)
+						if normRole == "human" {
+							normRole = "user"
+						}
+						if normRole == nb.role {
+							m["content"] = nb.content
+							changed = true
+							break
+						}
+					}
+				}
+				if changed {
+					if newBytes, err := json.Marshal(payload); err == nil {
+						return newBytes, true
+					}
+				}
+				return body, false
+			}
+
+			// 1b. Single-message prompt update.
 			targetIdx := -1
 			for i := len(rawMsgs) - 1; i >= 0; i-- {
 				if m, ok := rawMsgs[i].(map[string]any); ok {
@@ -817,6 +982,99 @@ func (i *HTTPInterceptor) ensureCassetteIndex() {
 	})
 }
 
+func isSameOrDescendantBranch(branchId, ancestor string) bool {
+	if branchId == "" || ancestor == "" {
+		return false
+	}
+	return branchId == ancestor ||
+		strings.HasPrefix(branchId, ancestor+".") ||
+		strings.HasPrefix(branchId, ancestor+"[")
+}
+
+func (i *HTTPInterceptor) isBranchLiveLocked(branchId string) bool {
+	if i.liveForkActive {
+		return true
+	}
+	if len(i.liveForkBranches) == 0 {
+		return false
+	}
+	for fb := range i.liveForkBranches {
+		if isSameOrDescendantBranch(branchId, fb) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasUnusedSiblingBranchLocked returns true if the cassette still contains at least one
+// unconsumed HTTP step belonging to a branch unrelated to any diverged fork branch.
+func (i *HTTPInterceptor) hasUnusedSiblingBranchLocked() bool {
+	if i.CurrentRun == nil || i.cassetteIdx == nil {
+		return false
+	}
+	i.cassetteIdx.mu.Lock()
+	defer i.cassetteIdx.mu.Unlock()
+	for idx, step := range i.CurrentRun.Steps {
+		if step.Type != core.StepTypeHTTP || step.Response == nil {
+			continue
+		}
+		if i.cassetteIdx.used[idx] {
+			continue
+		}
+		b := step.Response.BranchId
+		if b == "" {
+			continue
+		}
+		isDiverged := false
+		for fb := range i.liveForkBranches {
+			if isSameOrDescendantBranch(b, fb) {
+				isDiverged = true
+				break
+			}
+		}
+		if !isDiverged {
+			return true
+		}
+	}
+	return false
+}
+
+func (i *HTTPInterceptor) activateLiveForkLatch(branchId string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if branchId == "" {
+		i.liveForkActive = true
+		return
+	}
+	if i.liveForkBranches == nil {
+		i.liveForkBranches = make(map[string]bool)
+	}
+	i.liveForkBranches[branchId] = true
+	if !i.hasUnusedSiblingBranchLocked() {
+		i.liveForkActive = true
+	}
+}
+
+func (i *HTTPInterceptor) isBranchLive(branchId string) bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.isBranchLiveLocked(branchId)
+}
+
+// FinalizeReplaySteps returns strictly [replayed pre-fork steps] + [new live post-fork steps]
+// and updates CurrentRun.Steps when a replay/fork executed live calls.
+func (i *HTTPInterceptor) FinalizeReplaySteps() []core.Step {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	out := make([]core.Step, 0, len(i.replayedSteps)+len(i.liveSteps))
+	out = append(out, i.replayedSteps...)
+	out = append(out, i.liveSteps...)
+	if i.CurrentRun != nil && i.Mode == ModeReplay && i.NetworkCallCount > 0 {
+		i.CurrentRun.Steps = out
+	}
+	return out
+}
+
 func (i *HTTPInterceptor) replayRoundTrip(req *http.Request) (*http.Response, error) {
 	// Build the hashed index once (O(n) build, O(1) lookup thereafter)
 	i.ensureCassetteIndex()
@@ -838,8 +1096,39 @@ func (i *HTTPInterceptor) replayRoundTrip(req *http.Request) (*http.Response, er
 
 	isOverridden := false
 	forceLiveFork := false
-	if i.OverrideConfig != nil && !i.overrideApplied {
-		spanMatched := correlatedSpanId != "" && (correlatedSpanId == i.OverrideConfig.ForkFromSpanId || (i.OverrideConfig.Overrides != nil && i.OverrideConfig.Overrides[correlatedSpanId] != ""))
+	var appliedInf map[string]any
+	applyInference := func(bodyBytes []byte) ([]byte, bool) {
+		if i.OverrideConfig == nil || i.OverrideConfig.InferenceOverrides == nil || i.OverrideConfig.InferenceOverrides.IsEmpty() {
+			return bodyBytes, false
+		}
+		newPath, newBody, applied, err := rewriter.RewriteInferenceParams(req, bodyBytes, *i.OverrideConfig.InferenceOverrides)
+		if err != nil {
+			fmt.Printf("%s[REPLAY] Warning: inference override failed: %v%s\n", colorYellow, err, colorReset)
+			return bodyBytes, false
+		}
+		if len(applied) == 0 {
+			return bodyBytes, false
+		}
+		if req.URL != nil && newPath != "" && newPath != req.URL.Path {
+			req.URL.Path = newPath
+			normalizedURL = i.normalizeURL(req.URL.String())
+		}
+		req.Body = io.NopCloser(bytes.NewBuffer(newBody))
+		req.ContentLength = int64(len(newBody))
+		req.Header.Del("Transfer-Encoding")
+		req.Header.Set("Content-Length", strconv.Itoa(len(newBody)))
+		reqKey = StructuralRequestKey(branchId, localSeq, req.Method, normalizedURL, newBody, i.Normalization)
+		appliedInf = applied
+		return newBody, true
+	}
+
+	spanMatched := false
+	if i.OverrideConfig != nil {
+		spanMatched = correlatedSpanId != "" && (correlatedSpanId == i.OverrideConfig.ForkFromSpanId || (i.OverrideConfig.Overrides != nil && i.OverrideConfig.Overrides[correlatedSpanId] != ""))
+	}
+	isSameForkSpanRetry := spanMatched && i.overrideSpanId != "" && correlatedSpanId == i.overrideSpanId
+
+	if i.OverrideConfig != nil && (!i.overrideApplied || isSameForkSpanRetry) {
 		shouldOverride := spanMatched
 		if !shouldOverride && i.OverrideConfig.PromptText != "" && i.OverrideConfig.OriginalPromptText != "" {
 			cleanOrig := stripRolePrefix(i.OverrideConfig.OriginalPromptText)
@@ -855,12 +1144,14 @@ func (i *HTTPInterceptor) replayRoundTrip(req *http.Request) (*http.Response, er
 		if shouldOverride {
 			if spanMatched {
 				forceLiveFork = true
+				i.overrideSpanId = correlatedSpanId
 			}
 			if i.OverrideConfig.PromptText != "" {
 				if rewritten, ok := RewriteRequestBodyPrompt(incomingReqBodyBytes, i.OverrideConfig.OriginalPromptText, i.OverrideConfig.PromptText); ok {
 					incomingReqBodyBytes = rewritten
 					req.Body = io.NopCloser(bytes.NewBuffer(rewritten))
 					req.ContentLength = int64(len(rewritten))
+					req.Header.Del("Transfer-Encoding")
 					req.Header.Set("Content-Length", strconv.Itoa(len(rewritten)))
 					reqKey = StructuralRequestKey(branchId, localSeq, req.Method, normalizedURL, rewritten, i.Normalization)
 					isOverridden = true
@@ -870,13 +1161,41 @@ func (i *HTTPInterceptor) replayRoundTrip(req *http.Request) (*http.Response, er
 						colorCyan, req.URL.String(), reqKey[:8], colorReset)
 				}
 			}
+			if i.OverrideConfig.InferenceOverrides != nil && !i.OverrideConfig.InferenceOverrides.IsEmpty() {
+				if updatedBody, ok := applyInference(incomingReqBodyBytes); ok {
+					incomingReqBodyBytes = updatedBody
+					isOverridden = true
+					i.overrideApplied = true
+					forceLiveFork = true
+					fmt.Printf("%s[REPLAY] Applied inference overrides (%s) on forked span: %s%s\n",
+						colorCyan, i.OverrideConfig.InferenceOverrides.EffectiveScope(), req.URL.String(), colorReset)
+				}
+			}
 		}
 	}
 
 	if forceLiveFork {
-		fmt.Printf("%s[REPLAY] Executing forked span live (bypassing cache): %s %s%s\n",
+		i.activateLiveForkLatch(branchId)
+		fmt.Printf("%s[REPLAY] Executing forked span live (sticky latch armed): %s %s%s\n",
 			colorCyan, req.Method, req.URL.String(), colorReset)
-		return i.executeAndRecordLive(req, incomingReqBodyBytes, normalizedURL, correlatedSpanId, branchId, localSeq, "fallback", "replay_safe", isOverridden || forceLiveFork)
+		return i.executeAndRecordLive(req, incomingReqBodyBytes, normalizedURL, correlatedSpanId, branchId, localSeq, "fallback", "replay_safe", isOverridden || forceLiveFork, appliedInf)
+	}
+
+	// Sticky branch-level (or global) live latch: once forked, bypass parent cache unconditionally.
+	if i.isBranchLive(branchId) {
+		downstreamOverride := false
+		if i.OverrideConfig != nil && i.OverrideConfig.InferenceOverrides != nil &&
+			i.OverrideConfig.InferenceOverrides.EffectiveScope() == "node_and_downstream" {
+			if updatedBody, ok := applyInference(incomingReqBodyBytes); ok {
+				incomingReqBodyBytes = updatedBody
+				downstreamOverride = true
+				fmt.Printf("%s[REPLAY] Applied downstream inference overrides on %s%s\n",
+					colorCyan, req.URL.String(), colorReset)
+			}
+		}
+		fmt.Printf("%s[REPLAY] Sticky live latch active — bypassing parent cache: %s %s%s\n",
+			colorCyan, req.Method, req.URL.String(), colorReset)
+		return i.executeAndRecordLive(req, incomingReqBodyBytes, normalizedURL, correlatedSpanId, branchId, localSeq, "fallback", "replay_safe", downstreamOverride, appliedInf)
 	}
 
 	// must_execute: if host is in live-hosts list, always forward live
@@ -886,18 +1205,51 @@ func (i *HTTPInterceptor) replayRoundTrip(req *http.Request) (*http.Response, er
 		return i.executeAndRecordLive(req, incomingReqBodyBytes, normalizedURL, correlatedSpanId, branchId, localSeq, "must_execute", "must_execute", false)
 	}
 
-	// O(1) hash-map lookup
+	// O(1) hash-map lookup (with optional --skip-transient-errors skipping 429/502/503/529)
 	startLookup := time.Now()
 	matchIdx := i.cassetteIdx.lookup(reqKey)
+	if i.SkipTransientErrors {
+		lastTransientIdx := -1
+		for matchIdx >= 0 {
+			candidate := i.CurrentRun.Steps[matchIdx]
+			if candidate.Response != nil && (candidate.Response.TransientRetry || IsTransientHTTPStatus(candidate.Response.StatusCode)) {
+				lastTransientIdx = matchIdx
+				nextIdx := i.cassetteIdx.lookup(reqKey)
+				if nextIdx < 0 {
+					// No subsequent non-transient retry recorded; return the transient step itself.
+					matchIdx = lastTransientIdx
+					break
+				}
+				matchIdx = nextIdx
+				continue
+			}
+			break
+		}
+	}
 	lookupMs := float64(time.Since(startLookup).Microseconds()) / 1000.0
 
 	if matchIdx >= 0 {
 		step := i.CurrentRun.Steps[matchIdx]
 		recordedResp := step.Response
+		stepTransient := recordedResp.TransientRetry || IsTransientHTTPStatus(recordedResp.StatusCode)
+		recordedToolsHash := ""
+		if step.Request != nil {
+			recordedToolsHash = step.Request.ToolsSchemaHash
+			if recordedToolsHash == "" {
+				recordedToolsHash = ToolSchemaHash(step.Request.Body)
+			}
+		}
+		currentToolsHash := ToolSchemaHash(incomingReqBodyBytes)
+		toolSchemaDrift := recordedToolsHash != "" && currentToolsHash != "" && recordedToolsHash != currentToolsHash
+		if toolSchemaDrift {
+			fmt.Printf("%s[REPLAY] WARNING: Tool-schema drift detected on %s (recorded: %s..., current: %s...)%s\n",
+				colorYellow, req.URL.String(), recordedToolsHash[:8], currentToolsHash[:8], colorReset)
+		}
 		fmt.Printf("%s[REPLAY] Cache hit: %s %s (key: %s..., step: %d, lookup: %.3fms)%s\n",
 			colorGreen, req.Method, req.URL.String(), reqKey[:8], matchIdx, lookupMs, colorReset)
 
 		i.mu.Lock()
+		i.replayedSteps = append(i.replayedSteps, step)
 		i.AnnotationLog = append(i.AnnotationLog, AnnotationEntry{
 			RequestKey:         reqKey,
 			RequestURL:         sanitizeURL(req.URL.String()),
@@ -911,6 +1263,10 @@ func (i *HTTPInterceptor) replayRoundTrip(req *http.Request) (*http.Response, er
 			Decision:           "cache_hit",
 			EffectiveClass:     "replay_safe",
 			Overridden:         isOverridden,
+			TransientRetry:     stepTransient,
+			ToolSchemaDrift:    toolSchemaDrift,
+			RecordedToolsHash:  recordedToolsHash,
+			CurrentToolsHash:   currentToolsHash,
 		})
 		i.mu.Unlock()
 

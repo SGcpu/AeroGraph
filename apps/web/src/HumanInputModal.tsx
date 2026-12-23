@@ -57,7 +57,7 @@ export function HumanInputModal({ api, runId }: HumanInputModalProps): JSX.Eleme
       style={{
         position: "fixed",
         inset: 0,
-        backgroundColor: "rgba(0, 0, 0, 0.65)",
+        backgroundColor: "rgba(0, 0, 0, 0.72)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -68,30 +68,33 @@ export function HumanInputModal({ api, runId }: HumanInputModalProps): JSX.Eleme
       <form
         onSubmit={handleSubmit}
         style={{
-          backgroundColor: "#1e293b",
-          border: "1px solid rgba(59, 130, 246, 0.5)",
+          backgroundColor: "var(--bg-panel)",
+          border: "1px solid var(--signal-fork)",
           borderRadius: "10px",
           width: "460px",
           maxWidth: "92vw",
           padding: "20px",
-          color: "#f8fafc",
-          boxShadow: "0 20px 40px rgba(0,0,0,0.5)",
+          color: "var(--text-primary)",
+          boxShadow: "var(--shadow-md)",
           display: "flex",
           flexDirection: "column",
-          gap: "12px"
+          gap: "12px",
+          fontFamily: "var(--font-sans)"
         }}
       >
-        <div style={{ fontSize: "14px", fontWeight: 600, color: "#93c5fd" }}>
-          Agent Waiting for Input (Turn {(waitingState.turn ?? 0) + 1})
+        <div style={{ fontSize: "13.5px", fontWeight: 600, color: "var(--signal-fork)", display: "flex", alignItems: "center", gap: 6 }}>
+          <span>●</span>
+          <span>Agent Waiting for Input (Turn {(waitingState.turn ?? 0) + 1})</span>
         </div>
         <div
           style={{
-            backgroundColor: "#0f172a",
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-hairline)",
             padding: "10px 12px",
             borderRadius: "6px",
-            fontFamily: "monospace",
-            fontSize: "13px",
-            color: "#e2e8f0"
+            fontFamily: "var(--font-mono)",
+            fontSize: "12.5px",
+            color: "var(--text-primary)"
           }}
         >
           {waitingState.prompt || "Enter input:"}
@@ -105,25 +108,19 @@ export function HumanInputModal({ api, runId }: HumanInputModalProps): JSX.Eleme
           style={{
             padding: "8px 10px",
             borderRadius: "6px",
-            border: "1px solid #475569",
-            backgroundColor: "#0f172a",
-            color: "#f8fafc",
-            fontSize: "14px"
+            border: "1px solid var(--border-strong)",
+            backgroundColor: "var(--bg-surface)",
+            color: "var(--text-primary)",
+            fontSize: "13px",
+            outline: "none"
           }}
         />
         <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
           <button
             type="submit"
             disabled={submitting}
-            style={{
-              padding: "7px 14px",
-              borderRadius: "6px",
-              border: "none",
-              backgroundColor: "#2563eb",
-              color: "#ffffff",
-              fontWeight: 600,
-              cursor: submitting ? "wait" : "pointer"
-            }}
+            className="btn-primary-cta"
+            style={{ cursor: submitting ? "wait" : "pointer" }}
           >
             {submitting ? "Sending..." : "Send Input"}
           </button>

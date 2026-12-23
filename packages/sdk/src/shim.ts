@@ -3,7 +3,7 @@ import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { getCurrentBranchId, getCurrentSpanId, nextLocalSeq } from "./context.js";
+import { getCurrentBranchId, getCurrentSpanId, nextLocalSeq, nextRunSeq } from "./context.js";
 
 const PROTECTED_ENV_KEYS = new Set([
   "HTTP_PROXY",
@@ -73,6 +73,33 @@ function cassetteRunId(): string {
 
 function mode(): string {
   return (process.env.AEROGRAPH_MODE || process.env.AEROREPL_MODE || "").toLowerCase();
+}
+
+function isFastForwardSleepsEnabled(): boolean {
+  const m = mode();
+  if (m !== "replay" && m !== "fork") return false;
+  const val = (process.env.AEROGRAPH_FAST_FORWARD_SLEEPS || "").trim().toLowerCase();
+  return val === "1" || val === "true" || val === "yes";
+}
+
+const origSetTimeout = globalThis.setTimeout;
+
+function patchSleepTimers(): void {
+  if ((globalThis.setTimeout as any).__aerographPatched) return;
+  if (mode() !== "replay" && mode() !== "fork") return;
+  const wrappedSetTimeout: any = function (
+    callback: (...args: any[]) => void,
+    ms?: number,
+    ...args: any[]
+  ) {
+    const effectiveMs = isFastForwardSleepsEnabled() && typeof ms === "number" && ms > 0 ? 0 : ms;
+    return origSetTimeout(callback, effectiveMs, ...args);
+  };
+  wrappedSetTimeout.__aerographPatched = true;
+  if ((origSetTimeout as any).__promisify__) {
+    wrappedSetTimeout.__promisify__ = (origSetTimeout as any).__promisify__;
+  }
+  globalThis.setTimeout = wrappedSetTimeout;
 }
 
 function isInternalUrl(urlStr: string): boolean {
@@ -225,7 +252,8 @@ function patchReadline(): void {
               turn,
               prompt: query,
               payload: ans,
-              spanId
+              spanId,
+              runSeq: nextRunSeq()
             });
           }
           finish(ans);
@@ -248,12 +276,13 @@ function patchReadline(): void {
               turn,
               prompt: query,
               payload: ans,
-              spanId
+              spanId,
+              runSeq: nextRunSeq()
             });
             finish(ans);
             return;
           }
-          await new Promise((r) => setTimeout(r, 200));
+          await new Promise((r) => origSetTimeout(r, 200));
         }
       }
     })().catch(() => {
@@ -268,6 +297,7 @@ try {
   patchHttpModule(http);
   patchHttpModule(https);
   patchReadline();
+  patchSleepTimers();
 } catch {
   // Never crash user code
 }

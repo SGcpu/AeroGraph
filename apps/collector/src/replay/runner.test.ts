@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { Runner } from "./runner";
+import { Runner, prunePreForkSteps, filterPreForkSidecarEntries } from "./runner";
 import type { SqliteTraceStore } from "../sqliteStore";
 import { EventEmitter } from "events";
 import child_process from "child_process";
@@ -205,6 +205,57 @@ describe("replay: Runner", () => {
     fakeChild.emit("close", 0);
     await runPromise;
     spawnSpy.mockRestore();
+  });
+
+  it("prunePreForkSteps removes fork span, descendants, and later same-branch steps while preserving parallel branches", () => {
+    const baseTrace = {
+      events: [
+        { spanId: "sp_pre", parentSpanId: null, occurredAt: "2026-12-23T10:00:00.000Z" },
+        { spanId: "sp_fork", parentSpanId: null, occurredAt: "2026-12-23T10:00:01.000Z" },
+        { spanId: "sp_fork_child", parentSpanId: "sp_fork", occurredAt: "2026-12-23T10:00:02.000Z" },
+        { spanId: "sp_parallel", parentSpanId: null, occurredAt: "2026-12-23T10:00:01.500Z" },
+        { spanId: "sp_post_same", parentSpanId: null, occurredAt: "2026-12-23T10:00:03.000Z" }
+      ]
+    };
+
+    const steps = [
+      { response: { correlatedSpanId: "sp_pre", branchId: "root", localSeq: 0, recordedAt: "2026-12-23T10:00:00.000Z" } },
+      { response: { correlatedSpanId: "sp_fork", branchId: "root.a", localSeq: 0, recordedAt: "2026-12-23T10:00:01.000Z" } },
+      { response: { correlatedSpanId: "sp_fork_child", branchId: "root.a.sub", localSeq: 0, recordedAt: "2026-12-23T10:00:02.000Z" } },
+      { response: { correlatedSpanId: "sp_parallel", branchId: "root.b", localSeq: 0, recordedAt: "2026-12-23T10:00:01.500Z" } },
+      { response: { correlatedSpanId: "sp_post_same", branchId: "root.a", localSeq: 1, recordedAt: "2026-12-23T10:00:03.000Z" } }
+    ];
+
+    const pruned = prunePreForkSteps(steps, baseTrace, "sp_fork");
+    const keptIds = pruned.map((s) => s.response.correlatedSpanId);
+    expect(keptIds).toEqual(["sp_pre", "sp_parallel"]);
+  });
+
+  it("filterPreForkSidecarEntries partitions <1ms same-timestamp input() turns deterministically using runSeq", () => {
+    const sameTs = "2026-12-23T12:00:00.000Z";
+    const baseTrace = {
+      events: [
+        { spanId: "sp_1", occurredAt: sameTs, runSeq: 1 },
+        { spanId: "sp_fork", occurredAt: sameTs, runSeq: 3 },
+        { spanId: "sp_post", occurredAt: sameTs, runSeq: 5 }
+      ]
+    };
+
+    const inbound = [
+      { turn: 0, payload: "pre-fork-input", spanId: null, runSeq: 2, recordedAt: sameTs },
+      { turn: 1, payload: "post-fork-input", spanId: null, runSeq: 4, recordedAt: sameTs }
+    ];
+
+    const kept = filterPreForkSidecarEntries(inbound, baseTrace, "sp_fork");
+    expect(kept.map((e) => e.payload)).toEqual(["pre-fork-input"]);
+
+    // Legacy fallback without runSeq uses recordedAt < occurredAt
+    const legacyInbound = [
+      { turn: 0, payload: "older", spanId: null, recordedAt: "2026-12-23T11:59:59.000Z" },
+      { turn: 1, payload: "newer", spanId: null, recordedAt: "2026-12-23T12:00:01.000Z" }
+    ];
+    const keptLegacy = filterPreForkSidecarEntries(legacyInbound, baseTrace, "sp_fork");
+    expect(keptLegacy.map((e) => e.payload)).toEqual(["older"]);
   });
 });
 

@@ -7,13 +7,15 @@ import {
   type TelemetryUsage,
   validateTraceEvent
 } from "@aerograph/contracts";
-import { getCurrentBranchId } from "./context.js";
+import { getCurrentBranchId, nextRunSeq } from "./context.js";
 
-export { buildCanonicalTelemetry, type CanonicalTelemetry } from "./telemetry/mapper.js";
+export { buildCanonicalTelemetry, extractProviderUsage, mapUsage, mapModelInfo, type CanonicalTelemetry } from "./telemetry/mapper.js";
 export {
   getCurrentSpanId,
   getCurrentBranchId,
   nextLocalSeq,
+  nextRunSeq,
+  resetRunSeqCounter,
   resetBranchCounters,
   childBranchId,
   runWithSpanContext
@@ -135,6 +137,9 @@ export class FlightRecorder {
     const branchId = getCurrentBranchId();
     if (branchId && branchId !== "root" && !("branchId" in baseEvent)) {
       baseEvent.branchId = branchId;
+    }
+    if (baseEvent.runSeq === undefined) {
+      baseEvent.runSeq = nextRunSeq();
     }
 
     const fullEvent: TraceEvent = validateTraceEvent({

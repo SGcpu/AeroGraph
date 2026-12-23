@@ -5,7 +5,6 @@ export function JsonView({ data, maxLines = 10 }: { data: any; maxLines?: number
 
   if (data === undefined) return null;
 
-  // Serialize the data. When collapsed, truncate large strings/arrays for perf.
   const fullStr =
     typeof data === "string"
       ? data
@@ -49,37 +48,29 @@ export function JsonView({ data, maxLines = 10 }: { data: any; maxLines?: number
       {needsTruncation && (
         <button
           onClick={() => setExpanded(true)}
+          className="btn-primary-cta"
           style={{
             position: "absolute",
             bottom: 8,
             right: 8,
             fontSize: 10,
-            background: "var(--accent)",
-            border: "none",
-            color: "#fff",
-            cursor: "pointer",
-            padding: "4px 8px",
-            borderRadius: 4,
+            padding: "3px 8px"
           }}
         >
-          Expand ({lines.length - maxLines} more lines)
+          Expand ({lines.length - maxLines} more)
         </button>
       )}
 
       {expanded && (
         <button
           onClick={() => setExpanded(false)}
+          className="btn"
           style={{
             position: "absolute",
             bottom: 8,
             right: 8,
             fontSize: 10,
-            background: "rgba(255,255,255,0.1)",
-            border: "none",
-            color: "var(--text-muted)",
-            cursor: "pointer",
-            padding: "4px 8px",
-            borderRadius: 4,
+            padding: "3px 8px"
           }}
         >
           Collapse

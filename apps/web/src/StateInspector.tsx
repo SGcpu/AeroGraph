@@ -11,7 +11,7 @@ export function StateInspector({ event }: { event: TraceEvent }) {
   const { nodeName, stateHash, stateDiff, fullState } = payload;
 
   return (
-    <div className="state-inspector" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div className="state-inspector" style={{ display: "flex", flexDirection: "column" }}>
       <div className="detail-section">
         <div className="detail-section-label">State Update Info</div>
         <div className="kv-grid">
@@ -21,7 +21,7 @@ export function StateInspector({ event }: { event: TraceEvent }) {
           </div>
           <div className="kv-row">
             <span className="kv-key">Hash</span>
-            <span className="kv-val" style={{ fontFamily: "monospace" }}>{stateHash?.slice(0, 8)}...</span>
+            <span className="kv-val">{stateHash?.slice(0, 8)}...</span>
           </div>
         </div>
       </div>
@@ -29,7 +29,7 @@ export function StateInspector({ event }: { event: TraceEvent }) {
       {stateDiff && Object.keys(stateDiff).length > 0 && (
         <div className="detail-section">
           <div className="detail-section-label">State Diff</div>
-          <div style={{ borderLeft: "3px solid var(--accent)", background: "rgba(99,130,255,0.05)" }}>
+          <div style={{ borderLeft: "2px solid var(--signal-fork)", paddingLeft: 8 }}>
             <JsonView data={stateDiff} />
           </div>
         </div>

@@ -47,7 +47,14 @@ import {
   retrieverEventSchema,
   checkpointEventSchema,
   humanInputPayloadSchema,
-  humanInputEventSchema
+  humanInputEventSchema,
+  apiDialectSchema,
+  reasoningEffortSchema,
+  verbosityLevelSchema,
+  inferenceOverrideScopeSchema,
+  inferenceOverridesSchema,
+  spanRequestCapabilitiesSchema,
+  spanRequestConfigSchema
 } from "@aerograph/contracts";
 import { artifactsDir, traceEventSchemaPath, manifestPath, TRACE_EVENT_SCHEMA_FILE } from "./paths.js";
 import { getCurrentVersionConfig } from "./versions.js";
@@ -132,6 +139,13 @@ function buildExportedSchemas() {
     CheckpointEvent: checkpointEventSchema,
     HumanInputPayload: humanInputPayloadSchema,
     HumanInputEvent: humanInputEventSchema,
+    ApiDialect: apiDialectSchema,
+    ReasoningEffort: reasoningEffortSchema,
+    VerbosityLevel: verbosityLevelSchema,
+    InferenceOverrideScope: inferenceOverrideScopeSchema,
+    InferenceOverrides: inferenceOverridesSchema,
+    SpanRequestCapabilities: spanRequestCapabilitiesSchema,
+    SpanRequestConfig: spanRequestConfigSchema,
     TraceEvent: traceEventSchema,
     Trace: traceSchema,
     TraceMeta: traceMetaSchema,

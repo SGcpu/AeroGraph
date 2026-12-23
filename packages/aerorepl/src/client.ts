@@ -138,6 +138,38 @@ export class AereplClient {
     );
   }
 
+  async getStats(traceId: string): Promise<any> {
+    return this.request<any>(
+      this.collectorUrl,
+      `/v1/traces/${encodeURIComponent(traceId)}/stats`,
+      { method: "GET" }
+    );
+  }
+
+  async getAnalysis(traceId: string): Promise<any> {
+    return this.request<any>(
+      this.collectorUrl,
+      `/v1/traces/${encodeURIComponent(traceId)}/analysis`,
+      { method: "GET" }
+    );
+  }
+
+  async getSpanRequestConfig(traceId: string, spanId: string): Promise<any> {
+    return this.request<any>(
+      this.collectorUrl,
+      `/v1/traces/${encodeURIComponent(traceId)}/spans/${encodeURIComponent(spanId)}/request-config`,
+      { method: "GET" }
+    );
+  }
+
+  async deleteTrace(traceId: string): Promise<void> {
+    await this.request<any>(
+      this.collectorUrl,
+      `/v1/traces/${encodeURIComponent(traceId)}`,
+      { method: "DELETE" }
+    );
+  }
+
   async getProjectConfig(projectId?: string, projectRoot?: string): Promise<{ config: any; projectRoot?: string }> {
     const params = new URLSearchParams();
     if (projectId) params.set("projectId", projectId);
@@ -261,7 +293,9 @@ export class AereplClient {
     forkFromSpanId: string,
     promptText?: string,
     projectRoot?: string,
-    command?: string[]
+    command?: string[],
+    inferenceOverrides?: Record<string, any>,
+    options?: { skipTransientErrors?: boolean; fastForwardSleeps?: boolean }
   ): Promise<ForkAndResumeResponse> {
     return this.request<ForkAndResumeResponse>(
       this.collectorUrl,
@@ -271,6 +305,9 @@ export class AereplClient {
         body: JSON.stringify({
           forkFromSpanId,
           overrides: promptText ? { promptText } : undefined,
+          inferenceOverrides,
+          skipTransientErrors: options?.skipTransientErrors,
+          fastForwardSleeps: options?.fastForwardSleeps,
           projectRoot: projectRoot || process.cwd(),
           command
         })

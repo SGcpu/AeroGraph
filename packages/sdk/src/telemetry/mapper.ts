@@ -35,13 +35,65 @@ export type RawUsageInput = {
   outputTokens?: number | null;
   totalTokens?: number | null;
   cachedTokens?: number | null;
+  cachedInputTokens?: number | null;
+  reasoningTokens?: number | null;
   /** Alias: some frameworks call input tokens "prompt_tokens" */
   prompt_tokens?: number | null;
   /** Alias: some frameworks call output tokens "completion_tokens" */
   completion_tokens?: number | null;
   /** Alias: some frameworks use "total_tokens" */
   total_tokens?: number | null;
+  /** Alias: OpenAI prompt cache hits */
+  cached_tokens?: number | null;
+  /** Alias: Anthropic prompt cache hits */
+  cache_read_input_tokens?: number | null;
+  /** Alias: OpenAI/Anthropic/Gemini reasoning tokens */
+  reasoning_tokens?: number | null;
+  thinking_tokens?: number | null;
 };
+
+/**
+ * Extracts normalized token usage (including prompt-cache and reasoning tokens)
+ * from raw OpenAI, Anthropic, or Gemini response payloads.
+ */
+export function extractProviderUsage(rawPayload: any): TelemetryUsage | undefined {
+  if (!rawPayload || typeof rawPayload !== "object") return undefined;
+  const u = rawPayload.usage;
+  const gm = rawPayload.usageMetadata ?? rawPayload.usage_metadata;
+
+  if (u && typeof u === "object") {
+    return mapUsage({
+      inputTokens: u.inputTokens ?? u.input_tokens ?? u.prompt_tokens,
+      outputTokens: u.outputTokens ?? u.output_tokens ?? u.completion_tokens,
+      totalTokens: u.totalTokens ?? u.total_tokens,
+      cachedInputTokens:
+        u.cachedInputTokens ??
+        u.cached_tokens ??
+        u.cache_read_input_tokens ??
+        u.prompt_tokens_details?.cached_tokens ??
+        u.input_tokens_details?.cached_tokens,
+      cachedTokens: u.cachedTokens,
+      reasoningTokens:
+        u.reasoningTokens ??
+        u.reasoning_tokens ??
+        u.thinking_tokens ??
+        u.completion_tokens_details?.reasoning_tokens ??
+        u.output_tokens_details?.reasoning_tokens
+    });
+  }
+
+  if (gm && typeof gm === "object") {
+    return mapUsage({
+      inputTokens: gm.promptTokenCount ?? gm.prompt_token_count,
+      outputTokens: gm.candidatesTokenCount ?? gm.candidates_token_count,
+      totalTokens: gm.totalTokenCount ?? gm.total_token_count,
+      cachedInputTokens: gm.cachedContentTokenCount ?? gm.cached_content_token_count,
+      reasoningTokens: gm.thoughtsTokenCount ?? gm.thoughts_token_count
+    });
+  }
+
+  return undefined;
+}
 
 /** Complete telemetry block that may be spread into a trace event. */
 export type CanonicalTelemetry = {
@@ -88,13 +140,30 @@ export function mapUsage(raw: RawUsageInput): TelemetryUsage | undefined {
   const totalTokens =
     raw.totalTokens ?? raw.total_tokens ?? sumIfAvailable(inputTokens, outputTokens);
   const cachedTokens = raw.cachedTokens ?? undefined;
+  const cachedInputTokens =
+    raw.cachedInputTokens ?? raw.cached_tokens ?? raw.cache_read_input_tokens ?? cachedTokens ?? undefined;
+  let reasoningTokens =
+    raw.reasoningTokens ?? raw.reasoning_tokens ?? raw.thinking_tokens ?? undefined;
+
+  // Infer hidden reasoning/thinking tokens when omitted by OpenAI-compat gateways (e.g. Gemini compat)
+  if (
+    reasoningTokens === undefined &&
+    totalTokens !== undefined &&
+    inputTokens !== undefined &&
+    outputTokens !== undefined &&
+    totalTokens > inputTokens + outputTokens
+  ) {
+    reasoningTokens = totalTokens - inputTokens - outputTokens;
+  }
 
   // All fields undefined → nothing useful to emit
   if (
     inputTokens === undefined &&
     outputTokens === undefined &&
     totalTokens === undefined &&
-    cachedTokens === undefined
+    cachedTokens === undefined &&
+    cachedInputTokens === undefined &&
+    reasoningTokens === undefined
   ) {
     return undefined;
   }
@@ -103,7 +172,9 @@ export function mapUsage(raw: RawUsageInput): TelemetryUsage | undefined {
     inputTokens: coerceNonNegativeInt(inputTokens),
     outputTokens: coerceNonNegativeInt(outputTokens),
     totalTokens: coerceNonNegativeInt(totalTokens),
-    cachedTokens: coerceNonNegativeInt(cachedTokens)
+    cachedTokens: coerceNonNegativeInt(cachedTokens),
+    cachedInputTokens: coerceNonNegativeInt(cachedInputTokens),
+    reasoningTokens: coerceNonNegativeInt(reasoningTokens)
   });
 
   return parsed.success ? parsed.data : undefined;

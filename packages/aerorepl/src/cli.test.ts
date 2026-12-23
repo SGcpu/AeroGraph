@@ -103,6 +103,175 @@ describe("aerorepl CLI (T073)", () => {
     expect(calls).toContain("Flight Recorder for Autonomous AI Workflows");
     expect(calls).toContain("System Health:");
     expect(calls).toContain("Quick Commands:");
+    expect(calls).not.toContain("localhost:5173");
+  });
+
+  it("replay passes --skip-transient-errors and --fast-forward-sleeps", async () => {
+    const startRunSpy = vi.spyOn(mockClient, "startRun").mockResolvedValue({
+      runId: "run-rep-3",
+      traceId: "t-rep-3",
+      status: "running"
+    });
+
+    const program = createProgram(mockClient);
+    await program.parseAsync([
+      "node",
+      "aerorepl",
+      "replay",
+      "run-rec-1",
+      "--skip-transient-errors",
+      "--fast-forward-sleeps"
+    ]);
+
+    expect(startRunSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: "replay",
+        cassetteRunId: "run-rec-1",
+        skipTransientErrors: true,
+        fastForwardSleeps: true
+      })
+    );
+  });
+
+  it("traces filters by --errors, --loops, --forks and prints summary metrics", async () => {
+    vi.spyOn(mockClient, "listTraces").mockResolvedValue({
+      traces: [
+        {
+          traceId: "t_ok",
+          projectId: "proj-a",
+          eventCount: 4,
+          updatedAt: "2026-12-23T18:00:00.000Z",
+          summary: { errorCount: 0, loopCount: 0, totalTokens: 200, cachedTokens: 0, totalDurationMs: 1200 }
+        },
+        {
+          traceId: "t_err",
+          projectId: "proj-a",
+          eventCount: 6,
+          updatedAt: "2026-12-23T18:01:00.000Z",
+          replayRun: { runId: "run_err", mode: "fork" },
+          summary: { errorCount: 1, loopCount: 2, totalTokens: 500, cachedTokens: 150, totalDurationMs: 3400, primaryModel: "gpt-4o-mini" }
+        }
+      ]
+    });
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const program = createProgram(mockClient);
+    await program.parseAsync(["node", "aerorepl", "traces", "--errors", "--loops", "--forks"]);
+    const out = logSpy.mock.calls.map((c) => c[0]).join("\n");
+    expect(out).toContain("t_err");
+    expect(out).not.toContain("t_ok");
+    expect(out).toContain("500");
+  });
+
+  it("diff prints traceDiffResultSchema fields and --sdk python snippet", async () => {
+    vi.spyOn(mockClient, "getDiff").mockResolvedValue({
+      changed: [{ index: 1, aSpanId: "s1", bSpanId: "s2", reason: "modified" }],
+      divergence: { forkPointSpanId: "s1" },
+      statsDelta: { totalTokensDelta: -120, inputTokensDelta: -80, outputTokensDelta: -40, durationDeltaMs: -1500, savingsPercentageB: 45 },
+      loopDelta: { aLoopCount: 1, bLoopCount: 0, resolved: true },
+      configDiff: [{ param: "model", from: "gpt-4o", to: "gpt-4o-mini" }],
+      appliedInferenceOverrides: { model: "gpt-4o-mini", temperature: 0.2, scope: "node_only" }
+    });
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const program = createProgram(mockClient);
+    await program.parseAsync(["node", "aerorepl", "diff", "t_a", "t_b", "--sdk", "python"]);
+    const out = logSpy.mock.calls.map((c) => c[0]).join("\n");
+    expect(out).toContain("1 span change");
+    expect(out).toContain("gpt-4o");
+    expect(out).toContain("gpt-4o-mini");
+    expect(out).toContain("45% saved");
+    expect(out).toContain("Resolved 1 loop");
+    expect(out).toContain('model="gpt-4o-mini",');
+    expect(out).toContain("temperature=0.2,");
+  });
+
+  it("stats prints token distribution, cache hit %, reasoning tokens, and silent failures", async () => {
+    vi.spyOn(mockClient, "getStats").mockResolvedValue({
+      traceId: "t_stats",
+      eventCount: 4,
+      actorCount: 1,
+      executionMode: "fork",
+      totalInputTokens: 1000,
+      totalOutputTokens: 200,
+      totalTokens: 1200,
+      liveInputTokens: 500,
+      liveOutputTokens: 100,
+      cachedTotalTokens: 600,
+      promptCacheHitRate: 40,
+      promptCacheHitTokens: 400,
+      totalReasoningTokens: 80,
+      savingsPercentage: 50,
+      totalDurationMs: 2500,
+      modelBreakdown: [
+        { modelName: "gpt-4o-mini", spanCount: 2, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, liveTokens: 600, cachedTokens: 600 }
+      ]
+    });
+    vi.spyOn(mockClient, "getAnalysis").mockResolvedValue({
+      loops: [],
+      failures: [],
+      routingSummary: { cacheHits: 1, liveCalls: 1, unclassifiedWarnings: 0 },
+      toolIntegrity: {
+        orphanedToolCalls: [{ toolCallId: "c1", toolName: "fetch_price", spanId: "s_tc" }],
+        malformedToolArgs: []
+      }
+    });
+    vi.spyOn(mockClient, "getTrace").mockResolvedValue({
+      meta: {},
+      events: [
+        {
+          spanId: "s_r",
+          kind: "response",
+          title: "Summary",
+          payload: { text: "cut", finishReason: "max_tokens" }
+        }
+      ] as any
+    });
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const program = createProgram(mockClient);
+    await program.parseAsync(["node", "aerorepl", "stats", "t_stats"]);
+    const out = logSpy.mock.calls.map((c) => c[0]).join("\n");
+    expect(out).toContain("Token Distribution");
+    expect(out).toContain("40%");
+    expect(out).toContain("80");
+    expect(out).toContain("TRUNCATED");
+    expect(out).toContain("ORPHAN_TOOL");
+    expect(out).toContain("gpt-4o-mini");
+  });
+
+  it("config-span prints dialect, model, and Anthropic sampling guard", async () => {
+    vi.spyOn(mockClient, "getSpanRequestConfig").mockResolvedValue({
+      available: true,
+      dialect: "anthropic_messages",
+      model: "claude-sonnet-4",
+      maxTokens: 1024,
+      maxTokensField: "max_tokens",
+      capabilities: {
+        supportsTemperature: false,
+        supportsTopP: false,
+        supportsThinkingBudget: true,
+        disabledReason: "anthropic-version >= 2026-10-21 disallows temperature/top_p"
+      }
+    });
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const program = createProgram(mockClient);
+    await program.parseAsync(["node", "aerorepl", "config-span", "t_1", "s_1"]);
+    const out = logSpy.mock.calls.map((c) => c[0]).join("\n");
+    expect(out).toContain("anthropic_messages");
+    expect(out).toContain("claude-sonnet-4");
+    expect(out).toContain("temperature disabled");
+    expect(out).toContain("2026-10-21");
+  });
+
+  it("delete --yes calls deleteTrace", async () => {
+    const delSpy = vi.spyOn(mockClient, "deleteTrace").mockResolvedValue(undefined);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const program = createProgram(mockClient);
+    await program.parseAsync(["node", "aerorepl", "delete", "t_old", "--yes"]);
+    expect(delSpy).toHaveBeenCalledWith("t_old");
+    expect(logSpy.mock.calls.map((c) => c[0]).join("\n")).toContain("Deleted trace");
   });
 });
 
@@ -230,5 +399,29 @@ describe("aerorepl REPL session subcommands (T074)", () => {
     expect(parsed.payload.text).toBe("updated prompt text");
     expect(parsed.override.active).toBe(true);
     expect(parsed.override.promptText).toBe("updated prompt text");
+  });
+
+  it("/config <spanId> and /failures work inside REPL session", async () => {
+    vi.spyOn(mockClient, "getSpanRequestConfig").mockResolvedValue({
+      available: true,
+      dialect: "openai_chat",
+      model: "gpt-4o-mini",
+      temperature: 0.4,
+      maxTokens: 512,
+      maxTokensField: "max_tokens"
+    });
+    const cfgOut = await handleSessionCommand("/config s-1", session, mockClient);
+    expect(cfgOut).toContain("openai_chat");
+    expect(cfgOut).toContain("gpt-4o-mini");
+
+    vi.spyOn(mockClient, "getAnalysis").mockResolvedValue({
+      loops: [{ kind: "repeated_sequence", severity: "high", reason: "3x repeat", spanIds: ["s-9"] }],
+      failures: [],
+      toolIntegrity: { orphanedToolCalls: [], malformedToolArgs: [] }
+    });
+    vi.spyOn(mockClient, "getTrace").mockResolvedValue({ meta: {}, events: [] });
+    const failOut = await handleSessionCommand("/failures", session, mockClient);
+    expect(failOut).toContain("LOOP");
+    expect(failOut).toContain("s-9");
   });
 });

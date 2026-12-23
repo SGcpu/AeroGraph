@@ -34,10 +34,11 @@ type Step struct {
 
 // HTTPRequest represents a recorded HTTP request.
 type HTTPRequest struct {
-	Method  string      `json:"method"`
-	URL     string      `json:"url"`
-	Headers http.Header `json:"headers"`
-	Body    []byte      `json:"body"`
+	Method          string      `json:"method"`
+	URL             string      `json:"url"`
+	Headers         http.Header `json:"headers"`
+	Body            []byte      `json:"body"`
+	ToolsSchemaHash string      `json:"toolsSchemaHash,omitempty"`
 }
 
 // HTTPResponse represents a recorded HTTP response, including streaming chunk support (FR-010).
@@ -70,6 +71,8 @@ type HTTPResponse struct {
 	RecordedAt string `json:"recordedAt,omitempty"`
 	// RecordLatencyMs is the actual network round-trip latency during recording.
 	RecordLatencyMs float64 `json:"recordLatencyMs,omitempty"`
+	// TransientRetry marks HTTP 429/502/503/529 responses eligible for --skip-transient-errors replay.
+	TransientRetry bool `json:"transientRetry,omitempty"`
 }
 
 // GeminiGenerateContentRequest captures the input parameters for a Gemini GenerateContent call.
