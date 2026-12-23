@@ -457,6 +457,87 @@ class HumanInputEvent(BaseModel):
     payload: HumanInputPayload
 
 
+class ApiDialect(Enum):
+    openai_chat = 'openai_chat'
+    openai_responses = 'openai_responses'
+    anthropic_messages = 'anthropic_messages'
+    gemini_generate = 'gemini_generate'
+    unknown = 'unknown'
+
+
+class ReasoningEffort(Enum):
+    none = 'none'
+    low = 'low'
+    medium = 'medium'
+    high = 'high'
+    xhigh = 'xhigh'
+
+
+class VerbosityLevel(Enum):
+    low = 'low'
+    medium = 'medium'
+    high = 'high'
+
+
+class InferenceOverrideScope(Enum):
+    node_only = 'node_only'
+    node_and_downstream = 'node_and_downstream'
+
+
+class Temperature(RootModel[float]):
+    root: Annotated[float, Field(ge=0.0, le=2.0)]
+
+
+class TopP(RootModel[float]):
+    root: Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class ThinkingBudget(RootModel[int]):
+    root: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class InferenceOverrides(BaseModel):
+    model: Annotated[str | None, Field(min_length=1)] = None
+    temperature: Temperature | None = None
+    topP: TopP | None = None
+    maxTokens: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
+    reasoningEffort: ReasoningEffort | None = None
+    thinkingBudget: ThinkingBudget | None = None
+    verbosity: VerbosityLevel | None = None
+    stopSequences: list[str] | None = None
+    scope: InferenceOverrideScope = 'node_only'
+
+
+class SpanRequestCapabilities(BaseModel):
+    supportsTemperature: bool
+    supportsTopP: bool
+    supportsReasoningEffort: bool
+    supportsThinkingBudget: bool
+    supportsVerbosity: bool
+    disabledReason: str | None = None
+
+
+class MaxTokens(RootModel[int]):
+    root: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class SpanRequestConfig(BaseModel):
+    available: bool
+    dialect: ApiDialect | None = None
+    model: str | None = None
+    temperature: float | None = None
+    topP: float | None = None
+    maxTokens: MaxTokens | None = None
+    maxTokensField: str | None = None
+    reasoningEffort: ReasoningEffort | None = None
+    thinkingBudget: ThinkingBudget | None = None
+    verbosity: VerbosityLevel | None = None
+    stopSequences: list[str] | None = None
+    anthropicVersion: str | None = None
+    requestUrl: str | None = None
+    capabilities: SpanRequestCapabilities | None = None
+
+
 class RootSpanId(RootModel[str]):
     root: Annotated[str, Field(min_length=1)]
 
@@ -683,6 +764,19 @@ class AeroGraph(BaseModel):
     CheckpointEvent_1: Annotated[CheckpointEvent, Field(alias='CheckpointEvent')]
     HumanInputPayload_1: Annotated[HumanInputPayload, Field(alias='HumanInputPayload')]
     HumanInputEvent_1: Annotated[HumanInputEvent, Field(alias='HumanInputEvent')]
+    ApiDialect_1: Annotated[ApiDialect, Field(alias='ApiDialect')]
+    ReasoningEffort_1: Annotated[ReasoningEffort, Field(alias='ReasoningEffort')]
+    VerbosityLevel_1: Annotated[VerbosityLevel, Field(alias='VerbosityLevel')]
+    InferenceOverrideScope_1: Annotated[
+        InferenceOverrideScope, Field(alias='InferenceOverrideScope')
+    ]
+    InferenceOverrides_1: Annotated[
+        InferenceOverrides, Field(alias='InferenceOverrides')
+    ]
+    SpanRequestCapabilities_1: Annotated[
+        SpanRequestCapabilities, Field(alias='SpanRequestCapabilities')
+    ]
+    SpanRequestConfig_1: Annotated[SpanRequestConfig, Field(alias='SpanRequestConfig')]
     TraceEvent: (
         PromptEvent
         | ResponseEvent

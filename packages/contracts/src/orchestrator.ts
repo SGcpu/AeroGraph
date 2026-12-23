@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { inferenceOverridesSchema } from "./inference.js";
 
 export const runModeSchema = z.enum(["record", "replay", "fork"]);
 export type RunMode = z.infer<typeof runModeSchema>;
@@ -31,7 +32,9 @@ export const startRunRequestSchema = z.object({
   /** Optional: skip recorded transient HTTP errors (429/502/503/529) when a retry follows (v0.5.4) */
   skipTransientErrors: z.boolean().optional(),
   /** Optional: fast-forward sleep calls to 0ms in replay/fork mode (v0.5.4) */
-  fastForwardSleeps: z.boolean().optional()
+  fastForwardSleeps: z.boolean().optional(),
+  /** Optional: model swapping & inference parameter overrides for fork runs (v0.5.4 Step 5) */
+  inferenceOverrides: inferenceOverridesSchema.optional()
 });
 export type StartRunRequest = z.infer<typeof startRunRequestSchema>;
 
@@ -88,7 +91,9 @@ export const forkAndResumeRequestSchema = z.object({
   /** Optional: skip recorded transient HTTP errors (429/502/503/529) when a retry follows (v0.5.4) */
   skipTransientErrors: z.boolean().optional(),
   /** Optional: fast-forward sleep calls to 0ms during fork replay (v0.5.4) */
-  fastForwardSleeps: z.boolean().optional()
+  fastForwardSleeps: z.boolean().optional(),
+  /** Optional: model swapping & inference parameter overrides for fork runs (v0.5.4 Step 5) */
+  inferenceOverrides: inferenceOverridesSchema.optional()
 });
 export type ForkAndResumeRequest = z.infer<typeof forkAndResumeRequestSchema>;
 

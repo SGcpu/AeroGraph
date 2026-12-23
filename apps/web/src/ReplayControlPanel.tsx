@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import type { Api } from "./api";
 import { RunStatusBadge } from "./RunStatusBadge";
 import { HumanInputModal } from "./HumanInputModal";
@@ -25,6 +25,25 @@ export function ReplayControlPanel({
   const [showReplayOpts, setShowReplayOpts] = useState(false);
   const [skipTransientErrors, setSkipTransientErrors] = useState(false);
   const [fastForwardSleeps, setFastForwardSleeps] = useState(false);
+  const optsContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showReplayOpts) return;
+    const handlePointerDown = (ev: MouseEvent) => {
+      if (optsContainerRef.current && !optsContainerRef.current.contains(ev.target as Node)) {
+        setShowReplayOpts(false);
+      }
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setShowReplayOpts(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [showReplayOpts]);
 
   const handleRecord = async () => {
     setLoading(true);
@@ -114,7 +133,10 @@ export function ReplayControlPanel({
       </button>
 
       {activeTraceId && (
-        <div style={{ position: "relative", display: "flex", alignItems: "center", gap: "2px" }}>
+        <div
+          ref={optsContainerRef}
+          style={{ position: "relative", display: "inline-flex", alignItems: "stretch" }}
+        >
           <button
             onClick={handleReplay}
             disabled={loading || !hasCassette}
@@ -128,7 +150,8 @@ export function ReplayControlPanel({
               cursor: hasCassette ? "pointer" : "not-allowed",
               fontSize: "13px",
               fontWeight: 500,
-              display: "flex",
+              lineHeight: 1.4,
+              display: "inline-flex",
               alignItems: "center",
               gap: "6px"
             }}
@@ -140,56 +163,66 @@ export function ReplayControlPanel({
             type="button"
             disabled={loading || !hasCassette}
             onClick={() => setShowReplayOpts((v) => !v)}
+            aria-expanded={showReplayOpts}
+            aria-label="Toggle replay options"
             title="Replay options (skip transient 429/503 retries, 0ms sleep fast-forward)"
             style={{
-              padding: "5px 7px",
-              backgroundColor: hasCassette ? "#1d4ed8" : "#9ca3af",
+              padding: "5px 8px",
+              backgroundColor: hasCassette ? (showReplayOpts ? "#1e40af" : "#1d4ed8") : "#9ca3af",
               color: "white",
               border: "none",
-              borderLeft: "1px solid rgba(255,255,255,0.2)",
+              borderLeft: "1px solid rgba(255,255,255,0.22)",
               borderRadius: "0 6px 6px 0",
               cursor: hasCassette ? "pointer" : "not-allowed",
-              fontSize: "11px"
+              fontSize: "12px",
+              lineHeight: 1.4,
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center"
             }}
           >
             {skipTransientErrors || fastForwardSleeps ? "▾•" : "▾"}
           </button>
           {showReplayOpts && (
             <div
+              role="menu"
               style={{
                 position: "absolute",
-                top: "calc(100% + 6px)",
+                top: "calc(100% + 8px)",
                 right: 0,
-                zIndex: 1000,
-                minWidth: 230,
-                background: "#0f172a",
-                border: "1px solid rgba(255,255,255,0.16)",
+                zIndex: 100,
+                minWidth: 270,
+                background: "var(--bg-surface, #0f172a)",
+                border: "1px solid var(--border-subtle, rgba(255,255,255,0.16))",
                 borderRadius: 8,
-                padding: "10px 12px",
-                boxShadow: "0 12px 24px rgba(0,0,0,0.45)",
+                padding: "12px 14px",
+                boxShadow: "0 16px 32px rgba(0,0,0,0.45)",
                 display: "flex",
                 flexDirection: "column",
-                gap: 8,
-                fontSize: 11,
-                color: "#e2e8f0"
+                gap: 10,
+                fontSize: 12,
+                color: "var(--text-primary, #e2e8f0)",
+                whiteSpace: "normal"
               }}
             >
-              <div style={{ fontWeight: 600, fontSize: 10, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                Replay Options (v0.5.4)
+              <div style={{ fontWeight: 600, fontSize: 10, color: "var(--text-muted, #94a3b8)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                Replay Options
               </div>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer", lineHeight: 1.35 }}>
                 <input
                   type="checkbox"
                   checked={skipTransientErrors}
                   onChange={(e) => setSkipTransientErrors(e.target.checked)}
+                  style={{ marginTop: 2, cursor: "pointer" }}
                 />
                 <span>Skip transient errors (429/502/503/529)</span>
               </label>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer", lineHeight: 1.35 }}>
                 <input
                   type="checkbox"
                   checked={fastForwardSleeps}
                   onChange={(e) => setFastForwardSleeps(e.target.checked)}
+                  style={{ marginTop: 2, cursor: "pointer" }}
                 />
                 <span>Fast-forward sleeps (0ms backoffs)</span>
               </label>

@@ -38,6 +38,8 @@ import { StreamingMetrics } from "./StreamingMetrics";
 import { RetrieverInspector } from "./RetrieverInspector";
 import { CheckpointView } from "./CheckpointView";
 import { JsonView } from "./JsonView";
+import { ConfigDiffStrip } from "./ConfigDiffStrip";
+import { ForkCompareModal } from "./ForkCompareModal";
 import { TraceAnalyticsPanel } from "./TraceAnalyticsPanel";
 import { GlobalFilterBar } from "./GlobalFilterBar";
 import { ProjectLineageView } from "./ProjectLineageView";
@@ -631,6 +633,13 @@ export default function App() {
   const [playbackCursor, setPlaybackCursor] = useState<number>(-1);
   const [diffResult, setDiffResult] = useState<TraceDiffResult | null>(null);
   const [compareTargetId, setCompareTargetId] = useState<string>("");
+  const [compareModalOpen, setCompareModalOpen] = useState<boolean>(false);
+  const [comparePair, setComparePair] = useState<{
+    parentTraceId: string;
+    childTraceId: string;
+    parentEvents: TraceEvent[];
+    childEvents: TraceEvent[];
+  } | null>(null);
   const [analysis, setAnalysis] = useState<TraceAnalysis | null>(null);
   const [traceStats, setTraceStats] = useState<TraceStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
@@ -698,6 +707,8 @@ export default function App() {
           setError("");
           setDiffResult(null);
           setCompareTargetId("");
+          setCompareModalOpen(false);
+          setComparePair(null);
           setTraceStats(null);
           setStatsLoading(true);
         }
@@ -772,17 +783,33 @@ export default function App() {
   }, [events, forkPointSpanId]);
 
   const loadDiff = useCallback(
-    async (compareId: string) => {
+    async (compareId: string, openModal = false) => {
       if (!traceId || !compareId) return;
       try {
         setError("");
-        const result = await api.getDiff(traceId, compareId);
+        const currentParentId =
+          activeMeta?.derivedFrom?.baseTraceId ?? activeMeta?.replayRun?.sourceTraceId ?? null;
+        const compareIsParent = currentParentId === compareId;
+        const aId = compareIsParent ? compareId : traceId;
+        const bId = compareIsParent ? traceId : compareId;
+
+        const [result, otherTrace] = await Promise.all([
+          api.getDiff(aId, bId),
+          api.getTrace(compareId).catch(() => null),
+        ]);
         setDiffResult(result);
+        setComparePair({
+          parentTraceId: aId,
+          childTraceId: bId,
+          parentEvents: compareIsParent ? (otherTrace?.events ?? []) : events,
+          childEvents: compareIsParent ? events : (otherTrace?.events ?? []),
+        });
+        if (openModal) setCompareModalOpen(true);
       } catch (e: any) {
         setError(e?.message ?? String(e));
       }
     },
-    [api, traceId],
+    [api, traceId, activeMeta, events],
   );
 
   const jumpToFirstLoop = useCallback(() => {
@@ -804,8 +831,19 @@ export default function App() {
       await refreshTraces();
       setTraceId(childId);
       try {
-        const diff = await api.getDiff(parentId, childId);
+        const [diff, parentTrace, childTrace] = await Promise.all([
+          api.getDiff(parentId, childId),
+          api.getTrace(parentId).catch(() => null),
+          api.getTrace(childId).catch(() => null),
+        ]);
         setDiffResult(diff);
+        setCompareTargetId(parentId);
+        setComparePair({
+          parentTraceId: parentId,
+          childTraceId: childId,
+          parentEvents: parentTrace?.events ?? [],
+          childEvents: childTrace?.events ?? [],
+        });
       } catch (e) {
         // non-blocking
       }
@@ -1983,6 +2021,9 @@ export default function App() {
                     )}
                   </div>
 
+                  {/* Config Diff Strip + Copy SDK Config (when inferenceOverrides changed params) */}
+                  <ConfigDiffStrip diffResult={diffResult} />
+
                   {/* Token & Duration Deltas */}
                   {diffResult.statsDelta && (
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
@@ -2026,6 +2067,17 @@ export default function App() {
                       <span>Introduced {diffResult.loopDelta.bLoopCount - diffResult.loopDelta.aLoopCount} new loop(s)</span>
                     </div>
                   )}
+
+                  {comparePair && (
+                    <button
+                      type="button"
+                      className="btn btn-accent"
+                      onClick={() => setCompareModalOpen(true)}
+                      style={{ fontSize: 11, padding: "5px 10px", width: "100%", justifyContent: "center" }}
+                    >
+                      ⑂ Open Visual Compare (Side-by-Side)
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -2056,7 +2108,7 @@ export default function App() {
                 parentTraceId={activeMeta?.derivedFrom?.baseTraceId ?? activeMeta?.replayRun?.sourceTraceId ?? null}
                 onCompareWithParent={(parentId) => {
                   setCompareTargetId(parentId);
-                  loadDiff(parentId);
+                  loadDiff(parentId, true);
                 }}
                 onSelectSpan={(spanId) => {
                   const ev = events.find((item) => item.spanId === spanId);
@@ -2208,6 +2260,21 @@ export default function App() {
           />
         );
       })()}
+
+      {compareModalOpen && comparePair && diffResult && (
+        <ForkCompareModal
+          parentTraceId={comparePair.parentTraceId}
+          childTraceId={comparePair.childTraceId}
+          parentEvents={comparePair.parentEvents}
+          childEvents={comparePair.childEvents}
+          diffResult={diffResult}
+          onFocusSpan={(spanId) => {
+            const ev = events.find((item) => item.spanId === spanId);
+            if (ev) setSelected({ event: ev });
+          }}
+          onClose={() => setCompareModalOpen(false)}
+        />
+      )}
 
       {projectConfigOpen && (
         <ProjectConfigModal

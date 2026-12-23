@@ -18,7 +18,9 @@ import {
   type TraceAnalysis,
   type TraceStats,
   type GetRunResponse,
-  type ForkAndResumeResponse
+  type ForkAndResumeResponse,
+  type InferenceOverrides,
+  type SpanRequestConfig
 } from "@aerograph/contracts";
 
 const DEFAULT_COLLECTOR = "http://localhost:4317";
@@ -84,8 +86,10 @@ export type Api = {
       inboundOverrides?: Record<string, string>;
       skipTransientErrors?: boolean;
       fastForwardSleeps?: boolean;
+      inferenceOverrides?: InferenceOverrides;
     }
   ): Promise<ForkAndResumeResponse>;
+  getSpanRequestConfig(traceId: string, spanId: string): Promise<SpanRequestConfig>;
   getRuntimeMetadata(traceId: string): Promise<{
     traceId?: string;
     projectRoot?: string;
@@ -287,12 +291,25 @@ export function createApi(
           mode: options?.mode,
           inboundOverrides: options?.inboundOverrides,
           skipTransientErrors: options?.skipTransientErrors,
-          fastForwardSleeps: options?.fastForwardSleeps
+          fastForwardSleeps: options?.fastForwardSleeps,
+          inferenceOverrides: options?.inferenceOverrides
         })
       });
       if (!res.ok) throw new Error(await res.text());
       const json = await res.json();
       return forkAndResumeResponseSchema.parse(json) as ForkAndResumeResponse;
+    },
+
+    async getSpanRequestConfig(traceId: string, spanId: string) {
+      try {
+        const res = await fetch(
+          `${base}/v1/traces/${encodeURIComponent(traceId)}/spans/${encodeURIComponent(spanId)}/request-config`
+        );
+        if (!res.ok) return { available: false };
+        return (await res.json()) as SpanRequestConfig;
+      } catch {
+        return { available: false };
+      }
     }
   };
 }

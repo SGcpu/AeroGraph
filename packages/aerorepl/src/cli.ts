@@ -221,10 +221,25 @@ export async function handleSessionCommand(
   }
 
   if (trimmed.startsWith("/fork")) {
-    const match = trimmed.match(/^\/fork\s+(\S+)(?:\s+([\s\S]+))?$/);
-    if (!match) return "Error: /fork requires <spanId> [optional new prompt]";
-    const [, spanId, inlinePrompt] = match;
-    const cleanInline = (inlinePrompt || "").trim().replace(/^["']|["']$/g, "");
+    const rest = trimmed.slice("/fork".length).trim();
+    const tokens = rest.match(/(?:[^\s"]+|"[^"]*")+/g) || [];
+    const spanId = tokens.shift();
+    if (!spanId) return "Error: /fork requires <spanId> [flags] [optional new prompt]";
+    const inf: Record<string, any> = {};
+    const promptParts: string[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok === "--model" && tokens[i + 1]) inf.model = tokens[++i].replace(/^["']|["']$/g, "");
+      else if (tok === "--temp" && tokens[i + 1]) inf.temperature = Number(tokens[++i]);
+      else if (tok === "--top-p" && tokens[i + 1]) inf.topP = Number(tokens[++i]);
+      else if (tok === "--max-tokens" && tokens[i + 1]) inf.maxTokens = Number(tokens[++i]);
+      else if (tok === "--reasoning-effort" && tokens[i + 1]) inf.reasoningEffort = tokens[++i];
+      else if (tok === "--thinking-budget" && tokens[i + 1]) inf.thinkingBudget = Number(tokens[++i]);
+      else if (tok === "--verbosity" && tokens[i + 1]) inf.verbosity = tokens[++i];
+      else if (tok === "--scope" && tokens[i + 1]) inf.scope = tokens[++i];
+      else promptParts.push(tok);
+    }
+    const cleanInline = promptParts.join(" ").trim().replace(/^["']|["']$/g, "");
     if (cleanInline) {
       await client.overrideSpan(session.sessionId, spanId, { promptText: cleanInline });
       (session as any).overrides = (session as any).overrides || {};
@@ -235,17 +250,20 @@ export async function handleSessionCommand(
       typeof promptOverride === "string"
         ? promptOverride
         : promptOverride?.promptText || promptOverride?.payload?.text;
+    const inferenceOverrides = Object.keys(inf).length > 0 ? { scope: "node_only", ...inf } : undefined;
     const config = getProjectConfig();
     const result = await client.forkFromSpan(
       session.traceId,
       spanId,
       promptText,
       config.projectRoot,
-      config.command && config.command.length > 0 ? config.command : undefined
+      config.command && config.command.length > 0 ? config.command : undefined,
+      inferenceOverrides
     );
-    const noOverrideNote = !promptText
-      ? `\n  ${c.yellow}Note:${c.reset} No prompt override was set — forked with original prompt. Use ${c.brightCyan}/fork ${spanId} "new prompt"${c.reset} to diverge.`
-      : `\n  ${c.dim}Override:${c.reset}    "${promptText.slice(0, 70)}${promptText.length > 70 ? "..." : ""}"`;
+    const noOverrideNote = !promptText && !inferenceOverrides
+      ? `\n  ${c.yellow}Note:${c.reset} No prompt or inference override was set — forked with original config. Use ${c.brightCyan}/fork ${spanId} --model <id> "new prompt"${c.reset} to diverge.`
+      : `\n  ${c.dim}Override:${c.reset}    ${promptText ? `"${promptText.slice(0, 70)}${promptText.length > 70 ? "..." : ""}"` : "(prompt unchanged)"}` +
+        (inferenceOverrides ? `\n  ${c.dim}Config:${c.reset}      ${Object.entries(inferenceOverrides).map(([k, v]) => `${k}=${v}`).join(" · ")}` : "");
     return `${c.green}✓ Forked trace${c.reset} ${session.traceId} at ${c.bold}${spanId}${c.reset}` +
       noOverrideNote +
       `\n  Child Trace: ${c.cyan}${result.childTraceId}${c.reset}` +
@@ -808,22 +826,42 @@ ${c.bold}Guided Examples:${c.reset}
 
   program
     .command("fork <runId> <spanId>")
-    .description("Fork and resume from a span with a modified prompt")
+    .description("Fork and resume from a span with a modified prompt and/or model/inference overrides")
     .option("-p, --prompt <text>", "New prompt text to trigger a diverged fork")
+    .option("--model <id>", "Override model ID (host-agnostic across OpenAI/OpenRouter/Anthropic/Gemini/Ollama)")
+    .option("--temp <num>", "Override temperature")
+    .option("--top-p <num>", "Override top_p / topP")
+    .option("--max-tokens <num>", "Override max tokens (mirrors max_tokens / max_completion_tokens / max_output_tokens)")
+    .option("--reasoning-effort <level>", "Override reasoning effort (none|low|medium|high|xhigh)")
+    .option("--thinking-budget <num>", "Override Anthropic/Gemini thinking budget tokens")
+    .option("--verbosity <level>", "Override verbosity (low|medium|high)")
+    .option("--scope <scope>", "Override scope (node_only|node_and_downstream)", "node_only")
     .option("-w, --watch", "Wait for fork completion and print final status")
     .option("--json", "Output response in JSON format")
-    .action(async (runId: string, spanId: string, options: { prompt?: string; watch?: boolean; json?: boolean }) => {
+    .action(async (runId: string, spanId: string, options: any) => {
       try {
         const run = await client.getRun(runId);
-        if (!options.prompt && !options.json) {
-          console.log(`${c.yellow}Tip:${c.reset} No --prompt (-p) provided; fork will use the original prompt.`);
+        const inf: Record<string, any> = {};
+        if (options.model) inf.model = options.model;
+        if (options.temp !== undefined) inf.temperature = Number(options.temp);
+        if (options.topP !== undefined) inf.topP = Number(options.topP);
+        if (options.maxTokens !== undefined) inf.maxTokens = Number(options.maxTokens);
+        if (options.reasoningEffort) inf.reasoningEffort = options.reasoningEffort;
+        if (options.thinkingBudget !== undefined) inf.thinkingBudget = Number(options.thinkingBudget);
+        if (options.verbosity) inf.verbosity = options.verbosity;
+        const inferenceOverrides =
+          Object.keys(inf).length > 0 ? { ...inf, scope: options.scope || "node_only" } : undefined;
+
+        if (!options.prompt && !inferenceOverrides && !options.json) {
+          console.log(`${c.yellow}Tip:${c.reset} No --prompt (-p) or inference override provided; fork will use the original config.`);
         }
         const res = await client.forkFromSpan(
           run.traceId,
           spanId,
           options.prompt,
           run.projectRoot || config.projectRoot,
-          run.command && run.command.length > 0 ? run.command : undefined
+          run.command && run.command.length > 0 ? run.command : undefined,
+          inferenceOverrides
         );
         if (options.json) {
           console.log(JSON.stringify(res, null, 2));
@@ -831,8 +869,21 @@ ${c.bold}Guided Examples:${c.reset}
           console.log(`${c.green}✓ Forked trace${c.reset} ${c.cyan}${run.traceId}${c.reset} at ${c.bold}${spanId}${c.reset}`);
           console.log(`  Child Trace: ${c.cyan}${res.childTraceId}${c.reset}`);
           console.log(`  Run ID:      ${c.bold}${res.runId}${c.reset} (${res.status})`);
+          if (inferenceOverrides) {
+            console.log(`  Config:      ${Object.entries(inferenceOverrides).map(([k, v]) => `${k}=${v}`).join(" · ")}`);
+          }
           if (options.watch) {
             await watchRunUntilDone(res.runId);
+            if (inferenceOverrides) {
+              try {
+                const diff = await client.getDiff(run.traceId, res.childTraceId);
+                if (Array.isArray(diff?.configDiff) && diff.configDiff.length > 0) {
+                  console.log(`  Config Diff: ${diff.configDiff.map((d: any) => `${d.param}: ${d.from ?? "default"} → ${d.to}`).join(" · ")}`);
+                }
+              } catch {
+                // non-blocking
+              }
+            }
           } else {
             console.log(`  ${c.dim}Next:${c.reset}        aerorepl status ${res.runId}  |  http://localhost:5173`);
           }

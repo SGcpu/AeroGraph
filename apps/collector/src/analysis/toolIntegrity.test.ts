@@ -95,6 +95,16 @@ describe("v0.5.4: Tool-call integrity & prompt-cache/reasoning telemetry", () =>
     });
     expect(gemini?.cachedInputTokens).toBe(400);
     expect(gemini?.reasoningTokens).toBe(50);
+
+    // Infer hidden reasoning tokens when OpenAI-compat omits completion_tokens_details
+    const geminiCompat = extractProviderUsage({
+      usage: {
+        prompt_tokens: 177,
+        completion_tokens: 7,
+        total_tokens: 373
+      }
+    });
+    expect(geminiCompat?.reasoningTokens).toBe(189);
   });
 
   it("aggregates promptCacheHitRate, totalReasoningTokens, and schemaDriftWarnings in SqliteTraceStore", () => {

@@ -14,6 +14,7 @@ import (
 
 	"aerograph.dev/replay-core/pkg/core"
 	"aerograph.dev/replay-core/pkg/interceptor"
+	"aerograph.dev/replay-core/pkg/rewriter"
 )
 
 // ─── Hashed Matcher Unit Tests (T002 / T003) ──────────────────────────────────
@@ -1244,6 +1245,110 @@ func TestToolSchemaHash_AndDriftWarningOnReplay(t *testing.T) {
 	}
 	if !strings.Contains(logJSON, h2) || !strings.Contains(logJSON, h1) {
 		t.Fatalf("expected recorded/current tool schema hashes in annotation log, got: %s", logJSON)
+	}
+}
+
+func TestRewriteRequestBodyPrompt_MultiRolePreservesSystemAndUpdatesUserOnly(t *testing.T) {
+	origJSON := `{"model":"gemini-3.5-flash-lite","messages":[{"role":"system","content":"You are a Systems Engineering research assistant. session_id=abc"},{"role":"user","content":"Give 2 concise facts about deterministic replay."}]}`
+	origPrompt := "system: You are a Systems Engineering research assistant. session_id=abc\nuser: Give 2 concise facts about deterministic replay."
+	newPrompt := "system: You are a Systems Engineering research assistant. session_id=abc\nuser: Give 3 concise facts about deterministic replay."
+
+	rewritten, ok := interceptor.RewriteRequestBodyPrompt([]byte(origJSON), origPrompt, newPrompt)
+	if !ok {
+		t.Fatalf("expected multi-role rewrite to succeed")
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(rewritten, &parsed); err != nil {
+		t.Fatalf("failed to parse rewritten JSON: %v", err)
+	}
+	msgs := parsed["messages"].([]any)
+	sysMsg := msgs[0].(map[string]any)["content"].(string)
+	userMsg := msgs[1].(map[string]any)["content"].(string)
+	if sysMsg != "You are a Systems Engineering research assistant. session_id=abc" {
+		t.Fatalf("system message was unexpectedly altered: %q", sysMsg)
+	}
+	if userMsg != "Give 3 concise facts about deterministic replay." {
+		t.Fatalf("user message should not contain system prompt or role prefix, got: %q", userMsg)
+	}
+}
+
+func TestForkOverride_ReappliedOnSameSpanRetryAfter503(t *testing.T) {
+	run := &core.Run{RunID: "retry-ovr-001", Steps: []core.Step{}}
+	attempt := 0
+	var seenBodies []string
+
+	temp := 0.5
+	maxTok := 1000
+	inter := interceptor.NewHTTPInterceptor(interceptor.ModeReplay, nil, run)
+	inter.Fallback = true
+	inter.OverrideConfig = &interceptor.OverrideConfig{
+		ForkFromSpanId:     "sp_fork",
+		OriginalPromptText: "system: You are a helper.\nuser: Give 2 facts.",
+		PromptText:         "system: You are a helper.\nuser: Give 4 facts.",
+		InferenceOverrides: &rewriter.InferenceOverrides{
+			Temperature: rewriter.OptionalFloat{Set: true, Value: temp},
+			MaxTokens:   &maxTok,
+			Scope:       "node_only",
+		},
+	}
+	inter.Transport = &mockRoundTripper{
+		roundTripFunc: func(r *http.Request) (*http.Response, error) {
+			attempt++
+			b, _ := io.ReadAll(r.Body)
+			seenBodies = append(seenBodies, string(b))
+			code := 200
+			status := "200 OK"
+			if attempt == 1 {
+				code = 503
+				status = "503 Service Unavailable"
+			}
+			return &http.Response{
+				StatusCode: code,
+				Status:     status,
+				Body:       io.NopCloser(bytes.NewBufferString(`{"ok":true}`)),
+				Header:     make(http.Header),
+			}, nil
+		},
+	}
+
+	rawBody := `{"model":"gemini-3.5-flash-lite","temperature":0.3,"max_tokens":150,"messages":[{"role":"system","content":"You are a helper."},{"role":"user","content":"Give 2 facts."}]}`
+	for i := 0; i < 2; i++ {
+		req, _ := http.NewRequest("POST", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", bytes.NewBufferString(rawBody))
+		req.Header.Set("X-AeroGraph-Span-Id", "sp_fork")
+		req.Header.Set("X-AeroGraph-Branch-Id", "root.rag_fanout[0]")
+		resp, err := inter.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("attempt %d failed: %v", i+1, err)
+		}
+		resp.Body.Close()
+	}
+
+	// Downstream call with different spanId must NOT receive overrides (scope: node_only)
+	downReq, _ := http.NewRequest("POST", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", bytes.NewBufferString(rawBody))
+	downReq.Header.Set("X-AeroGraph-Span-Id", "sp_next")
+	downReq.Header.Set("X-AeroGraph-Branch-Id", "root.synthesize")
+	downResp, err := inter.RoundTrip(downReq)
+	if err != nil {
+		t.Fatalf("downstream call failed: %v", err)
+	}
+	downResp.Body.Close()
+
+	for idx := 0; idx < 2; idx++ {
+		var p map[string]any
+		json.Unmarshal([]byte(seenBodies[idx]), &p) //nolint:errcheck
+		if p["temperature"] != float64(0.5) || p["max_tokens"] != float64(1000) {
+			t.Fatalf("attempt %d lost inference overrides: %v", idx+1, seenBodies[idx])
+		}
+		msgs := p["messages"].([]any)
+		if msgs[1].(map[string]any)["content"] != "Give 4 facts." {
+			t.Fatalf("attempt %d lost prompt override: %v", idx+1, seenBodies[idx])
+		}
+	}
+
+	var dp map[string]any
+	json.Unmarshal([]byte(seenBodies[2]), &dp) //nolint:errcheck
+	if dp["temperature"] != float64(0.3) || dp["max_tokens"] != float64(150) {
+		t.Fatalf("node_only downstream step was mutated: %v", seenBodies[2])
 	}
 }
 

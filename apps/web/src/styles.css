@@ -101,7 +101,7 @@
 
   /* Header */
   .header {
-    @apply flex items-center justify-between px-6 h-[60px] bg-bg-surface border-b border-border-subtle relative z-10 shrink-0;
+    @apply flex items-center justify-between px-6 h-[60px] bg-bg-surface border-b border-border-subtle relative z-40 shrink-0;
   }
   .header::after {
     @apply hidden;

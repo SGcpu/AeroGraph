@@ -261,7 +261,8 @@ export class AereplClient {
     forkFromSpanId: string,
     promptText?: string,
     projectRoot?: string,
-    command?: string[]
+    command?: string[],
+    inferenceOverrides?: Record<string, any>
   ): Promise<ForkAndResumeResponse> {
     return this.request<ForkAndResumeResponse>(
       this.collectorUrl,
@@ -271,6 +272,7 @@ export class AereplClient {
         body: JSON.stringify({
           forkFromSpanId,
           overrides: promptText ? { promptText } : undefined,
+          inferenceOverrides,
           projectRoot: projectRoot || process.cwd(),
           command
         })

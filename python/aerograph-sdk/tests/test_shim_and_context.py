@@ -342,6 +342,20 @@ def test_extract_provider_usage_openai_anthropic_gemini() -> None:
     assert gemini.cachedInputTokens == 400
     assert gemini.reasoningTokens == 50
 
+    # Gemini OpenAI-compat omits completion_tokens_details.reasoning_tokens even when total > in + out
+    gemini_compat = extract_provider_usage(
+        {
+            "usage": {
+                "prompt_tokens": 177,
+                "completion_tokens": 7,
+                "total_tokens": 373,
+            }
+        }
+    )
+    assert gemini_compat is not None
+    assert gemini_compat.reasoningTokens == 189
+
+
 
 
 

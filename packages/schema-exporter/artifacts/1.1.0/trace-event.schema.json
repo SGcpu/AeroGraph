@@ -3,7 +3,7 @@
   "title": "AeroGraph TraceEvent Schema",
   "description": "Language-neutral JSON Schema artifact exported from @aerograph/contracts. Used to generate and validate non-TypeScript runtime bindings.",
   "schemaVersion": "1.1.0",
-  "generatedAt": "2026-12-23T12:17:17.598Z",
+  "generatedAt": "2026-12-23T12:35:46.457Z",
   "traceEventSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "oneOf": [
@@ -11682,6 +11682,280 @@
           "payload"
         ]
       },
+      "ApiDialect": {
+        "type": "string",
+        "enum": [
+          "openai_chat",
+          "openai_responses",
+          "anthropic_messages",
+          "gemini_generate",
+          "unknown"
+        ]
+      },
+      "ReasoningEffort": {
+        "type": "string",
+        "enum": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      },
+      "VerbosityLevel": {
+        "type": "string",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "InferenceOverrideScope": {
+        "type": "string",
+        "enum": [
+          "node_only",
+          "node_and_downstream"
+        ]
+      },
+      "InferenceOverrides": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 2
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topP": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxTokens": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reasoningEffort": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thinkingBudget": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verbosity": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VerbosityLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stopSequences": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "default": "node_only",
+            "allOf": [
+              {
+                "$ref": "#/definitions/InferenceOverrideScope"
+              }
+            ]
+          }
+        }
+      },
+      "SpanRequestCapabilities": {
+        "type": "object",
+        "properties": {
+          "supportsTemperature": {
+            "type": "boolean"
+          },
+          "supportsTopP": {
+            "type": "boolean"
+          },
+          "supportsReasoningEffort": {
+            "type": "boolean"
+          },
+          "supportsThinkingBudget": {
+            "type": "boolean"
+          },
+          "supportsVerbosity": {
+            "type": "boolean"
+          },
+          "disabledReason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "supportsTemperature",
+          "supportsTopP",
+          "supportsReasoningEffort",
+          "supportsThinkingBudget",
+          "supportsVerbosity"
+        ]
+      },
+      "SpanRequestConfig": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "dialect": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/ApiDialect"
+              }
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "topP": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "maxTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxTokensField": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasoningEffort": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thinkingBudget": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verbosity": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VerbosityLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stopSequences": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anthropicVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capabilities": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/SpanRequestCapabilities"
+              }
+            ]
+          }
+        },
+        "required": [
+          "available"
+        ]
+      },
       "TraceEvent": {
         "oneOf": [
           {
@@ -11996,6 +12270,27 @@
           "HumanInputEvent": {
             "$ref": "#/definitions/HumanInputEvent"
           },
+          "ApiDialect": {
+            "$ref": "#/definitions/ApiDialect"
+          },
+          "ReasoningEffort": {
+            "$ref": "#/definitions/ReasoningEffort"
+          },
+          "VerbosityLevel": {
+            "$ref": "#/definitions/VerbosityLevel"
+          },
+          "InferenceOverrideScope": {
+            "$ref": "#/definitions/InferenceOverrideScope"
+          },
+          "InferenceOverrides": {
+            "$ref": "#/definitions/InferenceOverrides"
+          },
+          "SpanRequestCapabilities": {
+            "$ref": "#/definitions/SpanRequestCapabilities"
+          },
+          "SpanRequestConfig": {
+            "$ref": "#/definitions/SpanRequestConfig"
+          },
           "TraceEvent": {
             "$ref": "#/definitions/TraceEvent"
           },
@@ -12047,6 +12342,13 @@
           "CheckpointEvent",
           "HumanInputPayload",
           "HumanInputEvent",
+          "ApiDialect",
+          "ReasoningEffort",
+          "VerbosityLevel",
+          "InferenceOverrideScope",
+          "InferenceOverrides",
+          "SpanRequestCapabilities",
+          "SpanRequestConfig",
           "TraceEvent",
           "Trace",
           "TraceMeta",

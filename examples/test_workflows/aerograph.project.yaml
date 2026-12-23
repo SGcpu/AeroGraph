@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../../apps/web/public/schemas/aerograph-project-yaml.schema.json
+version: "1"
+command:
+  - "python"
+  - "fanout.py"
+
+collectorUrl: "http://localhost:4317"
+orchestratorUrl: "http://localhost:4318"

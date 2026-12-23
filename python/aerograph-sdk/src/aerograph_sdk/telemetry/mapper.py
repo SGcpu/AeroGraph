@@ -128,6 +128,16 @@ def map_usage(raw: RawUsageInput) -> Optional[TelemetryUsage]:
     if total_tokens is None and (input_tokens is not None or output_tokens is not None):
         total_tokens = (input_tokens or 0) + (output_tokens or 0)
 
+    # Infer hidden reasoning/thinking tokens when omitted by OpenAI-compat gateways (e.g. Gemini compat)
+    if (
+        reasoning_tokens is None
+        and total_tokens is not None
+        and input_tokens is not None
+        and output_tokens is not None
+        and total_tokens > input_tokens + output_tokens
+    ):
+        reasoning_tokens = total_tokens - input_tokens - output_tokens
+
     # All fields None → nothing useful to emit
     if all(
         v is None

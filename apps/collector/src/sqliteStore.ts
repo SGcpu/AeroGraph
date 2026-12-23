@@ -14,6 +14,7 @@ import {
   type TraceAnalysis,
   type TraceStats,
   type ModelBreakdownEntry,
+  type InferenceOverrides,
   type RunMode,
   type RunStatus,
   type GetRunResponse
@@ -21,6 +22,7 @@ import {
 import { nanoid } from "nanoid";
 import { diffTraceEvents } from "./diff/index";
 import { analyzeTrace as analyzeTraceEvents } from "./analysis/index";
+import { loadSpanRequestConfig } from "./replay/requestConfig.js";
 
 export type CreateRunInput = {
   runId?: string;
@@ -58,6 +60,7 @@ export type ReplayAnnotationInput = {
   recordedToolsHash?: string | null;
   currentToolsHash?: string | null;
   transientRetry?: boolean | null;
+  appliedInferenceOverrides?: Record<string, unknown> | null;
 };
 
 export type ForkTraceInput = {
@@ -65,6 +68,7 @@ export type ForkTraceInput = {
   forkFromSpanId: string;
   overrides?: {
     promptText?: string;
+    inferenceOverrides?: InferenceOverrides;
   };
 };
 
@@ -618,6 +622,76 @@ export class SqliteTraceStore {
 
     let statsDelta: any = undefined;
     let loopDelta: any = undefined;
+    let configDiff: Array<{ param: string; from?: unknown; to?: unknown }> | undefined = undefined;
+    let appliedInferenceOverrides: InferenceOverrides | undefined = undefined;
+
+    // Extract fork inference overrides & compute compact configDiff against parent span
+    try {
+      const childDeriv =
+        bDerivation?.parent_trace_id === aId
+          ? (this.db
+              .prepare("SELECT forked_from_span_id, overrides_json FROM trace_derivations WHERE child_trace_id = ?")
+              .get(bId) as any)
+          : null;
+      if (childDeriv?.overrides_json) {
+        const parsedOvr = JSON.parse(childDeriv.overrides_json);
+        const inf: InferenceOverrides | undefined = parsedOvr?.inferenceOverrides;
+        if (inf && typeof inf === "object") {
+          appliedInferenceOverrides = inf;
+          const entries: Array<{ param: string; from?: unknown; to?: unknown }> = [];
+          const aSpan: any = aTrace.events.find((e) => e.spanId === childDeriv.forked_from_span_id);
+          const aResp: any = aTrace.events.find((e) => e.parentSpanId === childDeriv.forked_from_span_id && e.kind === "response");
+
+          // Pull actual recorded baseline request params from parent cassette so `from -> to` is exact
+          let baseCfg: any = null;
+          try {
+            const parentRun = this.getRunByTraceId(aId);
+            if (parentRun?.projectRoot) {
+              const candidateIds = [parentRun.runId, parentRun.cassetteRunId, aId].filter(
+                (v): v is string => typeof v === "string" && v.length > 0
+              );
+              const loaded = loadSpanRequestConfig(
+                parentRun.projectRoot,
+                candidateIds,
+                childDeriv.forked_from_span_id,
+                aSpan?.requestKey ?? null
+              );
+              if (loaded.available) baseCfg = loaded;
+            }
+          } catch {
+            // non-blocking
+          }
+
+          const baselineModel = baseCfg?.model ?? aSpan?.payload?.model?.name ?? aResp?.payload?.model?.name ?? null;
+          if (inf.model !== undefined && inf.model !== baselineModel) {
+            entries.push({ param: "model", from: baselineModel, to: inf.model });
+          }
+          if (inf.temperature !== undefined) {
+            entries.push({ param: "temperature", from: baseCfg?.temperature ?? null, to: inf.temperature });
+          }
+          if (inf.topP !== undefined) {
+            entries.push({ param: "topP", from: baseCfg?.topP ?? null, to: inf.topP });
+          }
+          if (inf.maxTokens !== undefined) {
+            entries.push({ param: "maxTokens", from: baseCfg?.maxTokens ?? null, to: inf.maxTokens });
+          }
+          if (inf.reasoningEffort !== undefined) {
+            entries.push({ param: "reasoningEffort", from: baseCfg?.reasoningEffort ?? null, to: inf.reasoningEffort });
+          }
+          if (inf.thinkingBudget !== undefined) {
+            entries.push({ param: "thinkingBudget", from: baseCfg?.thinkingBudget ?? null, to: inf.thinkingBudget });
+          }
+          if (inf.verbosity !== undefined) {
+            entries.push({ param: "verbosity", from: baseCfg?.verbosity ?? null, to: inf.verbosity });
+          }
+          if (entries.length > 0) {
+            configDiff = entries;
+          }
+        }
+      }
+    } catch {
+      // non-blocking
+    }
 
     try {
       const aStats = this.getTraceStats(aId);
@@ -649,7 +723,9 @@ export class SqliteTraceStore {
     return validateTraceDiffResult({
       ...result,
       ...(statsDelta ? { statsDelta } : {}),
-      ...(loopDelta ? { loopDelta } : {})
+      ...(loopDelta ? { loopDelta } : {}),
+      ...(configDiff ? { configDiff } : {}),
+      ...(appliedInferenceOverrides ? { appliedInferenceOverrides } : {})
     });
   }
 
@@ -1195,6 +1271,9 @@ export class SqliteTraceStore {
     if (annotation.recordedToolsHash !== undefined) event.recordedToolsHash = annotation.recordedToolsHash;
     if (annotation.currentToolsHash !== undefined) event.currentToolsHash = annotation.currentToolsHash;
     if (annotation.transientRetry !== undefined) event.transientRetry = annotation.transientRetry;
+    if (annotation.appliedInferenceOverrides !== undefined) {
+      event.appliedInferenceOverrides = annotation.appliedInferenceOverrides;
+    }
     if (annotation.payloadText !== undefined && annotation.payloadText !== null) {
       if (!event.payload) event.payload = {};
       event.payload.text = annotation.payloadText;

@@ -492,13 +492,16 @@ export const traceStatsSchema = z.object({
 });
 export type TraceStats = z.infer<typeof traceStatsSchema>;
 
+import { inferenceOverridesSchema } from "./inference.js";
+
 export const traceForkRequestSchema = z.object({
   forkFromSpanId: z.string().min(1),
   overrides: z
     .object({
       promptText: z.string().min(1).optional()
     })
-    .optional()
+    .optional(),
+  inferenceOverrides: inferenceOverridesSchema.optional()
 });
 export type TraceForkRequest = z.infer<typeof traceForkRequestSchema>;
 
@@ -514,7 +517,8 @@ export const traceLineageEdgeSchema = z.object({
   createdAt: z.string().datetime(),
   overrides: z
     .object({
-      promptText: z.string().min(1).optional()
+      promptText: z.string().min(1).optional(),
+      inferenceOverrides: inferenceOverridesSchema.optional()
     })
     .optional()
 });
@@ -562,7 +566,17 @@ export const traceDiffResultSchema = z.object({
       bLoopCount: z.number().int().nonnegative(),
       resolved: z.boolean()
     })
-    .optional()
+    .optional(),
+  configDiff: z
+    .array(
+      z.object({
+        param: z.string().min(1),
+        from: z.unknown().optional(),
+        to: z.unknown().optional()
+      })
+    )
+    .optional(),
+  appliedInferenceOverrides: inferenceOverridesSchema.optional()
 });
 export type TraceDiffResult = z.infer<typeof traceDiffResultSchema>;
 
@@ -621,5 +635,6 @@ export function validateTraceStats(input: unknown): TraceStats {
 
 export * from "./utils/hash.js";
 export * from "./cassette.js";
+export * from "./inference.js";
 export * from "./orchestrator.js";
 export * from "./policy.js";

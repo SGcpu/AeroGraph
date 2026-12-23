@@ -4,7 +4,7 @@ import fs from "fs";
 import os from "os";
 import { fileURLToPath } from "url";
 import type { SqliteTraceStore } from "../sqliteStore.js";
-import type { RunMode } from "@aerograph/contracts";
+import type { RunMode, InferenceOverrides } from "@aerograph/contracts";
 import { writeForkCassette } from "./cassette.js";
 import { loadPolicy, computeLiveHosts } from "./policy.js";
 import { resolveCommandScriptPaths } from "./commandResolver.js";
@@ -27,6 +27,7 @@ export interface SpawnRunOptions {
   parentTraceId?: string | null;
   forkFromSpanId?: string | null;
   forkOverrides?: { promptText?: string } | null;
+  inferenceOverrides?: InferenceOverrides | null;
   liveHosts?: string[];
   overrideFile?: string | null;
   virtualEnv?: string | null;
@@ -477,13 +478,16 @@ export class Runner {
 
     if (!effectiveOverrideFile) {
       const ovrPath = path.join(os.tmpdir(), `afr_ovr_${runId}.json`);
-      if (forkOverrides?.promptText) {
+      const hasInferenceOverrides =
+        options.inferenceOverrides &&
+        Object.keys(options.inferenceOverrides).some((k) => k !== "scope" && (options.inferenceOverrides as any)[k] !== undefined);
+      if (forkOverrides?.promptText || hasInferenceOverrides) {
         fs.writeFileSync(
           ovrPath,
           JSON.stringify({
             forkFromSpanId,
-            promptText: forkOverrides.promptText,
-            originalPromptText
+            ...(forkOverrides?.promptText ? { promptText: forkOverrides.promptText, originalPromptText } : {}),
+            ...(hasInferenceOverrides ? { inferenceOverrides: options.inferenceOverrides } : {})
           }),
           "utf-8"
         );
@@ -822,6 +826,7 @@ export class Runner {
             recordedToolsHash: entry.recordedToolsHash,
             currentToolsHash: entry.currentToolsHash,
             transientRetry: entry.transientRetry,
+            appliedInferenceOverrides: entry.appliedInferenceOverrides,
             payloadText: isPrompt && entry.overridden && options?.forkOverrides?.promptText ? options.forkOverrides.promptText : undefined
           });
           if (entry.toolSchemaDrift) {
@@ -847,7 +852,8 @@ export class Runner {
               toolSchemaDrift: entry.toolSchemaDrift,
               recordedToolsHash: entry.recordedToolsHash,
               currentToolsHash: entry.currentToolsHash,
-              transientRetry: entry.transientRetry
+              transientRetry: entry.transientRetry,
+              appliedInferenceOverrides: entry.appliedInferenceOverrides
             });
             annotatedSpans.add(childResponse.spanId);
           }
@@ -895,6 +901,7 @@ export class Runner {
           recordedToolsHash: entry.recordedToolsHash,
           currentToolsHash: entry.currentToolsHash,
           transientRetry: entry.transientRetry,
+          appliedInferenceOverrides: entry.appliedInferenceOverrides,
           payloadText: (entry.overridden || (options?.mode === "fork" && entry.replaySource === "live")) && options?.forkOverrides?.promptText
             ? options.forkOverrides.promptText
             : undefined

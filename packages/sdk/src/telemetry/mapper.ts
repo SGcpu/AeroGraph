@@ -142,8 +142,19 @@ export function mapUsage(raw: RawUsageInput): TelemetryUsage | undefined {
   const cachedTokens = raw.cachedTokens ?? undefined;
   const cachedInputTokens =
     raw.cachedInputTokens ?? raw.cached_tokens ?? raw.cache_read_input_tokens ?? cachedTokens ?? undefined;
-  const reasoningTokens =
+  let reasoningTokens =
     raw.reasoningTokens ?? raw.reasoning_tokens ?? raw.thinking_tokens ?? undefined;
+
+  // Infer hidden reasoning/thinking tokens when omitted by OpenAI-compat gateways (e.g. Gemini compat)
+  if (
+    reasoningTokens === undefined &&
+    totalTokens !== undefined &&
+    inputTokens !== undefined &&
+    outputTokens !== undefined &&
+    totalTokens > inputTokens + outputTokens
+  ) {
+    reasoningTokens = totalTokens - inputTokens - outputTokens;
+  }
 
   // All fields undefined → nothing useful to emit
   if (

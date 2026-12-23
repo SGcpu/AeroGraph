@@ -429,7 +429,10 @@ def _record_retrieval(provider: str, collection: str, query_key: str, query_args
     )
 
 
-def _patch_httpx(mod: Any) -> None:
+def _patch_httpx(mod: Any) -> bool:
+    if not hasattr(mod, "Client") and not hasattr(mod, "AsyncClient"):
+        return False
+
     def _inject(req: Any) -> None:
         if _is_internal_url(str(getattr(req, "url", ""))):
             return
@@ -437,19 +440,25 @@ def _patch_httpx(mod: Any) -> None:
             if k not in req.headers:
                 req.headers[k] = v
 
+    patched = False
     if hasattr(mod, "Client"):
         def _sync_send(wrapped: Any, instance: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-            if args:
-                _inject(args[0])
+            req = args[0] if args else kwargs.get("request")
+            if req is not None:
+                _inject(req)
             return wrapped(*args, **kwargs)
         _wrap_func(mod.Client, "send", _sync_send)
+        patched = True
 
     if hasattr(mod, "AsyncClient"):
         async def _async_send(wrapped: Any, instance: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-            if args:
-                _inject(args[0])
+            req = args[0] if args else kwargs.get("request")
+            if req is not None:
+                _inject(req)
             return await wrapped(*args, **kwargs)
         _wrap_func(mod.AsyncClient, "send", _async_send)
+        patched = True
+    return patched
 
 
 def _patch_requests(mod: Any) -> None:
@@ -592,9 +601,10 @@ def _patch_concurrent(mod: Any) -> None:
         pass
 
 
-_PATCHERS: dict[str, Callable[[Any], None]] = {
-    "concurrent": _patch_concurrent,
+_PATCHERS: dict[str, Callable[[Any], Any]] = {
+    "concurrent.futures": _patch_concurrent,
     "httpx": _patch_httpx,
+    "httpx2": _patch_httpx,
     "requests": _patch_requests,
     "aiohttp": _patch_aiohttp,
     "chromadb": _patch_chromadb,
@@ -604,23 +614,24 @@ _PATCHERS: dict[str, Callable[[Any], None]] = {
 
 
 def _apply_patch(name: str, mod: Any) -> None:
-    if name in _PATCHED_MODULES:
+    if name in _PATCHED_MODULES or mod is None:
         return
     patcher = _PATCHERS.get(name)
     if patcher is not None:
-        _PATCHED_MODULES.add(name)
         try:
-            patcher(mod)
+            result = patcher(mod)
+            # Patchers that return False explicitly signal the module isn't ready yet.
+            if result is not False:
+                _PATCHED_MODULES.add(name)
         except Exception:
             pass
 
 
 class _AeroGraphImportHook:
-    """Stdlib MetaPathFinder that patches HTTP/vector modules right after import."""
+    """Stdlib MetaPathFinder that patches HTTP/vector modules right after the target module finishes exec."""
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
-        root = fullname.split(".", 1)[0]
-        if root not in _PATCHERS or root in _PATCHED_MODULES:
+        if fullname not in _PATCHERS or fullname in _PATCHED_MODULES:
             return None
         # Temporarily remove self to resolve real spec
         try:
@@ -634,7 +645,7 @@ class _AeroGraphImportHook:
             if orig_exec is not None:
                 def _exec_and_patch(module: Any) -> None:
                     orig_exec(module)
-                    _apply_patch(root, sys.modules.get(root, module))
+                    _apply_patch(fullname, sys.modules.get(fullname, module))
                 spec.loader.exec_module = _exec_and_patch  # type: ignore[assignment]
         return spec
 

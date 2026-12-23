@@ -212,7 +212,8 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
       stdinMode: parsedReq.stdinMode,
       inboundOverrides: parsedReq.inboundOverrides,
       skipTransientErrors: parsedReq.skipTransientErrors,
-      fastForwardSleeps: parsedReq.fastForwardSleeps
+      fastForwardSleeps: parsedReq.fastForwardSleeps,
+      inferenceOverrides: parsedReq.inferenceOverrides
     }).catch((err) => {
       console.error(`[Orchestrator] Run ${runId} encountered background error:`, err);
     });

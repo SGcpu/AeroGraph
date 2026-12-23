@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import type { Api } from "./api";
 import { RunStatusBadge } from "./RunStatusBadge";
 import { HumanInputModal } from "./HumanInputModal";
-import type { GetRunResponse } from "@aerograph/contracts";
+import type { GetRunResponse, InferenceOverrides, SpanRequestConfig, ReasoningEffort, VerbosityLevel } from "@aerograph/contracts";
 
 export interface ForkResumeModalProps {
   api: Api;
@@ -33,6 +33,16 @@ export function ForkResumeModal({
   const [manualOnly, setManualOnly] = useState(false);
   const [skipTransientErrors, setSkipTransientErrors] = useState(false);
   const [fastForwardSleeps, setFastForwardSleeps] = useState(false);
+  const [reqConfig, setReqConfig] = useState<SpanRequestConfig | null>(null);
+  const [paramsOpen, setParamsOpen] = useState(false);
+  const [overrideModel, setOverrideModel] = useState("");
+  const [overrideScope, setOverrideScope] = useState<"node_only" | "node_and_downstream">("node_only");
+  const [overrideTemp, setOverrideTemp] = useState<string>("");
+  const [overrideTopP, setOverrideTopP] = useState<string>("");
+  const [overrideMaxTokens, setOverrideMaxTokens] = useState<string>("");
+  const [overrideEffort, setOverrideEffort] = useState<string>("");
+  const [overrideThinking, setOverrideThinking] = useState<string>("");
+  const [overrideVerbosity, setOverrideVerbosity] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
@@ -53,12 +63,26 @@ export function ForkResumeModal({
     let cancelled = false;
     async function loadMetaAndConfig() {
       try {
-        const [metaRes, configRes] = await Promise.all([
+        const [metaRes, configRes, spanCfgRes] = await Promise.all([
           api.getRuntimeMetadata(baseTraceId).catch(() => null),
-          api.getProjectConfig().catch(() => ({ config: null }))
+          api.getProjectConfig().catch(() => ({ config: null })),
+          forkSpanKind !== "human_input"
+            ? api.getSpanRequestConfig(baseTraceId, forkFromSpanId).catch((): SpanRequestConfig => ({ available: false }))
+            : Promise.resolve<SpanRequestConfig>({ available: false })
         ]);
 
         if (cancelled) return;
+
+        if (spanCfgRes && spanCfgRes.available) {
+          setReqConfig(spanCfgRes);
+          setOverrideModel(spanCfgRes.model ?? "");
+          setOverrideTemp(spanCfgRes.temperature != null ? String(spanCfgRes.temperature) : "");
+          setOverrideTopP(spanCfgRes.topP != null ? String(spanCfgRes.topP) : "");
+          setOverrideMaxTokens(spanCfgRes.maxTokens != null ? String(spanCfgRes.maxTokens) : "");
+          setOverrideEffort(spanCfgRes.reasoningEffort ?? "");
+          setOverrideThinking(spanCfgRes.thinkingBudget != null ? String(spanCfgRes.thinkingBudget) : "");
+          setOverrideVerbosity(spanCfgRes.verbosity ?? "");
+        }
 
         if (metaRes) {
           setRuntimeMeta(metaRes);
@@ -88,7 +112,58 @@ export function ForkResumeModal({
     return () => {
       cancelled = true;
     };
-  }, [api, baseTraceId]);
+  }, [api, baseTraceId, forkFromSpanId, forkSpanKind]);
+
+  const buildInferenceOverrides = (): InferenceOverrides | undefined => {
+    if (forkSpanKind === "human_input") return undefined;
+    const out: InferenceOverrides = {};
+    const baseModel = reqConfig?.model ?? "";
+    if (overrideModel.trim() && overrideModel.trim() !== baseModel) {
+      out.model = overrideModel.trim();
+    }
+    const baseTemp = reqConfig?.temperature != null ? String(reqConfig.temperature) : "";
+    if (overrideTemp !== baseTemp && overrideTemp.trim() !== "") {
+      const n = Number(overrideTemp);
+      if (Number.isFinite(n)) out.temperature = n;
+    }
+    const baseTopP = reqConfig?.topP != null ? String(reqConfig.topP) : "";
+    if (overrideTopP !== baseTopP && overrideTopP.trim() !== "") {
+      const n = Number(overrideTopP);
+      if (Number.isFinite(n)) out.topP = n;
+    }
+    const baseMax = reqConfig?.maxTokens != null ? String(reqConfig.maxTokens) : "";
+    if (overrideMaxTokens !== baseMax && overrideMaxTokens.trim() !== "") {
+      const n = Number(overrideMaxTokens);
+      if (Number.isInteger(n) && n > 0) out.maxTokens = n;
+    }
+    const baseEffort = reqConfig?.reasoningEffort ?? "";
+    if (overrideEffort !== baseEffort && overrideEffort !== "") {
+      out.reasoningEffort = overrideEffort as ReasoningEffort;
+    }
+    const baseThinking = reqConfig?.thinkingBudget != null ? String(reqConfig.thinkingBudget) : "";
+    if (overrideThinking !== baseThinking && overrideThinking.trim() !== "") {
+      const n = Number(overrideThinking);
+      if (Number.isInteger(n) && n >= 0) out.thinkingBudget = n;
+    }
+    const baseVerbosity = reqConfig?.verbosity ?? "";
+    if (overrideVerbosity !== baseVerbosity && overrideVerbosity !== "") {
+      out.verbosity = overrideVerbosity as VerbosityLevel;
+    }
+    if (Object.keys(out).length === 0) return undefined;
+    out.scope = overrideScope;
+    return out;
+  };
+
+  const resetParamsToParent = () => {
+    setOverrideModel(reqConfig?.model ?? "");
+    setOverrideTemp(reqConfig?.temperature != null ? String(reqConfig.temperature) : "");
+    setOverrideTopP(reqConfig?.topP != null ? String(reqConfig.topP) : "");
+    setOverrideMaxTokens(reqConfig?.maxTokens != null ? String(reqConfig.maxTokens) : "");
+    setOverrideEffort(reqConfig?.reasoningEffort ?? "");
+    setOverrideThinking(reqConfig?.thinkingBudget != null ? String(reqConfig.thinkingBudget) : "");
+    setOverrideVerbosity(reqConfig?.verbosity ?? "");
+    setOverrideScope("node_only");
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,7 +205,8 @@ export function ForkResumeModal({
           mode: executionMode,
           inboundOverrides,
           skipTransientErrors: executionMode === "fork" ? skipTransientErrors : undefined,
-          fastForwardSleeps: executionMode === "fork" ? fastForwardSleeps : undefined
+          fastForwardSleeps: executionMode === "fork" ? fastForwardSleeps : undefined,
+          inferenceOverrides: executionMode === "fork" ? buildInferenceOverrides() : undefined
         });
         setChildTraceId(res.childTraceId);
         setActiveRunId(res.runId);
@@ -226,7 +302,64 @@ export function ForkResumeModal({
             <RunStatusBadge api={api} runId={activeRunId} onCompleted={handleCompleted} />
           </div>
         ) : (
-          <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "14px", maxHeight: "72vh", overflowY: "auto", paddingRight: "2px" }}>
+            {/* Top Zone: Model swap + Scope pill toggle */}
+            {forkSpanKind !== "human_input" && executionMode === "fork" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "10px 12px", background: "rgba(15, 23, 42, 0.55)", border: "1px solid #334155", borderRadius: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <label style={{ fontSize: "11px", fontWeight: 600, color: "#cbd5e1", display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span>Model</span>
+                    {overrideModel.trim() !== (reqConfig?.model ?? "") && overrideModel.trim() !== "" && (
+                      <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#38bdf8", display: "inline-block" }} title="Modified from parent" />
+                    )}
+                    {reqConfig?.dialect && (
+                      <span style={{ fontSize: "9px", padding: "1px 5px", borderRadius: 3, background: "rgba(148,163,184,0.15)", color: "#94a3b8", fontFamily: "monospace" }}>
+                        {reqConfig.dialect}
+                      </span>
+                    )}
+                  </label>
+                  <div style={{ display: "inline-flex", background: "#0f172a", border: "1px solid #334155", borderRadius: 999, padding: 2, fontSize: 10 }}>
+                    {(["node_only", "node_and_downstream"] as const).map((sc) => (
+                      <button
+                        key={sc}
+                        type="button"
+                        onClick={() => setOverrideScope(sc)}
+                        style={{
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          border: "none",
+                          cursor: "pointer",
+                          fontSize: 10,
+                          fontWeight: overrideScope === sc ? 600 : 400,
+                          background: overrideScope === sc ? "rgba(56,189,248,0.2)" : "transparent",
+                          color: overrideScope === sc ? "#7dd3fc" : "#94a3b8"
+                        }}
+                      >
+                        {sc === "node_only" ? "This node only" : "Node + downstream"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={overrideModel}
+                  onChange={(e) => setOverrideModel(e.target.value)}
+                  placeholder={reqConfig?.model ? reqConfig.model : "e.g. gpt-5-mini or google/gemini-3.5-flash-lite"}
+                  style={{
+                    width: "100%",
+                    backgroundColor: "#0f172a",
+                    border: "1px solid #334155",
+                    borderRadius: "5px",
+                    padding: "6px 8px",
+                    color: "#f8fafc",
+                    fontSize: "12px",
+                    fontFamily: "monospace",
+                    boxSizing: "border-box"
+                  }}
+                />
+              </div>
+            )}
+
             <div>
               <label style={{ display: "block", fontSize: "12px", fontWeight: 500, marginBottom: "6px", color: "#cbd5e1" }}>
                 {forkSpanKind === "human_input"
@@ -462,10 +595,148 @@ export function ForkResumeModal({
               )}
             </div>
 
+            {/* Bottom Collapsible Drawer: Inference Parameters (Progressive Disclosure) */}
+            {forkSpanKind !== "human_input" && executionMode === "fork" && (
+              <div style={{ background: "rgba(15, 23, 42, 0.55)", border: "1px solid #334155", borderRadius: "6px", padding: "8px 10px" }}>
+                <div
+                  style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer", userSelect: "none" }}
+                  onClick={() => setParamsOpen((v) => !v)}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "11px", color: "#cbd5e1", fontWeight: 600 }}>
+                    <span>{paramsOpen ? "▾" : "▸"} Inference Parameters</span>
+                    {!paramsOpen && (
+                      <span style={{ fontWeight: 400, fontSize: "10px", fontFamily: "monospace", color: "#94a3b8" }}>
+                        {[
+                          overrideTemp ? `temp: ${overrideTemp}` : null,
+                          overrideMaxTokens ? `max: ${overrideMaxTokens}` : null,
+                          overrideEffort ? `effort: ${overrideEffort}` : null,
+                          overrideThinking ? `thinking: ${overrideThinking}` : null,
+                        ].filter(Boolean).join(" · ") || "defaults"}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); resetParamsToParent(); }}
+                    style={{ background: "transparent", border: "none", color: "#38bdf8", fontSize: "10px", cursor: "pointer", padding: "2px 4px" }}
+                  >
+                    Reset to parent
+                  </button>
+                </div>
+
+                {paramsOpen && (
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "10px" }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "10px", color: "#94a3b8" }} title={reqConfig?.capabilities?.supportsTemperature === false ? reqConfig.capabilities.disabledReason : undefined}>
+                      <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        Temperature
+                        {overrideTemp !== (reqConfig?.temperature != null ? String(reqConfig.temperature) : "") && overrideTemp !== "" && <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#38bdf8" }} />}
+                      </span>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        max="2"
+                        disabled={reqConfig?.capabilities?.supportsTemperature === false}
+                        value={overrideTemp}
+                        onChange={(e) => setOverrideTemp(e.target.value)}
+                        placeholder={reqConfig?.capabilities?.supportsTemperature === false ? "disabled by API" : "default"}
+                        style={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 4, padding: "4px 6px", color: "#f8fafc", fontSize: 11, opacity: reqConfig?.capabilities?.supportsTemperature === false ? 0.45 : 1 }}
+                      />
+                    </label>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "10px", color: "#94a3b8" }} title={reqConfig?.capabilities?.supportsTopP === false ? reqConfig.capabilities.disabledReason : undefined}>
+                      <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        Top P
+                        {overrideTopP !== (reqConfig?.topP != null ? String(reqConfig.topP) : "") && overrideTopP !== "" && <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#38bdf8" }} />}
+                      </span>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        max="1"
+                        disabled={reqConfig?.capabilities?.supportsTopP === false}
+                        value={overrideTopP}
+                        onChange={(e) => setOverrideTopP(e.target.value)}
+                        placeholder={reqConfig?.capabilities?.supportsTopP === false ? "disabled by API" : "default"}
+                        style={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 4, padding: "4px 6px", color: "#f8fafc", fontSize: 11, opacity: reqConfig?.capabilities?.supportsTopP === false ? 0.45 : 1 }}
+                      />
+                    </label>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "10px", color: "#94a3b8" }}>
+                      <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        Max Tokens {reqConfig?.maxTokensField ? `(${reqConfig.maxTokensField})` : ""}
+                        {overrideMaxTokens !== (reqConfig?.maxTokens != null ? String(reqConfig.maxTokens) : "") && overrideMaxTokens !== "" && <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#38bdf8" }} />}
+                      </span>
+                      <input
+                        type="number"
+                        min="1"
+                        value={overrideMaxTokens}
+                        onChange={(e) => setOverrideMaxTokens(e.target.value)}
+                        placeholder="default"
+                        style={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 4, padding: "4px 6px", color: "#f8fafc", fontSize: 11 }}
+                      />
+                    </label>
+                    {(reqConfig?.capabilities?.supportsReasoningEffort !== false) && (
+                      <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "10px", color: "#94a3b8" }}>
+                        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          Reasoning Effort
+                          {overrideEffort !== (reqConfig?.reasoningEffort ?? "") && overrideEffort !== "" && <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#38bdf8" }} />}
+                        </span>
+                        <select
+                          value={overrideEffort}
+                          onChange={(e) => setOverrideEffort(e.target.value)}
+                          style={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 4, padding: "4px 6px", color: "#f8fafc", fontSize: 11 }}
+                        >
+                          <option value="">default</option>
+                          <option value="none">none</option>
+                          <option value="low">low</option>
+                          <option value="medium">medium</option>
+                          <option value="high">high</option>
+                          <option value="xhigh">xhigh</option>
+                        </select>
+                      </label>
+                    )}
+                    {reqConfig?.capabilities?.supportsThinkingBudget && (
+                      <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "10px", color: "#94a3b8" }}>
+                        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          Thinking Budget
+                          {overrideThinking !== (reqConfig?.thinkingBudget != null ? String(reqConfig.thinkingBudget) : "") && overrideThinking !== "" && <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#38bdf8" }} />}
+                        </span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={overrideThinking}
+                          onChange={(e) => setOverrideThinking(e.target.value)}
+                          placeholder="budget tokens"
+                          style={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 4, padding: "4px 6px", color: "#f8fafc", fontSize: 11 }}
+                        />
+                      </label>
+                    )}
+                    {(reqConfig?.capabilities?.supportsVerbosity !== false) && (
+                      <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "10px", color: "#94a3b8" }}>
+                        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          Verbosity
+                          {overrideVerbosity !== (reqConfig?.verbosity ?? "") && overrideVerbosity !== "" && <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#38bdf8" }} />}
+                        </span>
+                        <select
+                          value={overrideVerbosity}
+                          onChange={(e) => setOverrideVerbosity(e.target.value)}
+                          style={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 4, padding: "4px 6px", color: "#f8fafc", fontSize: 11 }}
+                        >
+                          <option value="">default</option>
+                          <option value="low">low</option>
+                          <option value="medium">medium</option>
+                          <option value="high">high</option>
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {executionMode === "fork" && !manualOnly && (
               <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "8px 10px", background: "rgba(15, 23, 42, 0.55)", border: "1px solid #334155", borderRadius: "6px" }}>
                 <div style={{ fontSize: "10px", fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                  Replay Determinism Options (v0.5.4)
+                  Replay Determinism Options
                 </div>
                 <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "#cbd5e1", cursor: "pointer" }}>
                   <input
@@ -538,10 +809,10 @@ export function ForkResumeModal({
                 {loading
                   ? "Launching..."
                   : manualOnly
-                  ? "Generate Fork ID"
-                  : executionMode === "record"
-                  ? "⏺ Record & Resume"
-                  : "⚡ Replay Cache & Fork"}
+                    ? "Generate Fork ID"
+                    : executionMode === "record"
+                      ? "⏺ Record & Resume"
+                      : "⚡ Replay Cache & Fork"}
               </button>
             </div>
           </form>
