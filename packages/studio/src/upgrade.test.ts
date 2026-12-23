@@ -63,4 +63,19 @@ describe("studio upgrade", () => {
     ]);
     expect(ensureBinSpy).toHaveBeenCalledWith("0.5.0");
   });
+
+  it("reports Python SDK sync notice when aerograph-sdk is behind", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const res = await runUpgradeCommand({
+      currentVersion: "0.5.6",
+      fetchRegistryImpl: async () => JSON.stringify({ version: "0.5.6" }),
+      detectPythonSdkVersionImpl: () => "0.5.3"
+    });
+
+    expect(res.upToDate).toBe(true);
+    const output = logSpy.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(output).toContain("aerograph-sdk");
+    expect(output).toContain("pip install -U aerograph-sdk==0.5.6");
+  });
 });

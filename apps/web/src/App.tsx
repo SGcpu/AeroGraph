@@ -243,8 +243,29 @@ function CollapsibleSection({ title, defaultOpen = true, children, titleColor = 
 export default function App() {
   const api = useMemo(() => createApi(), []);
 
+  const initialUrlParams = useMemo(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const rawView = (sp.get("view") || "").toLowerCase();
+      const mappedView: "projects" | "trace" | "waterfall" | "topology" | "lineage" | null =
+        rawView === "waterfall" || rawView === "topology" || rawView === "lineage" || rawView === "projects"
+          ? rawView
+          : rawView === "trace" || rawView === "graph"
+            ? "trace"
+            : null;
+      return {
+        traceId: sp.get("traceId") || sp.get("trace") || "",
+        projectId: sp.get("projectId") || sp.get("project") || "",
+        view: mappedView
+      };
+    } catch {
+      return { traceId: "", projectId: "", view: null };
+    }
+  }, []);
+  const urlViewAppliedRef = useRef(false);
+
   const [traces, setTraces] = useState<TraceMeta[]>([]);
-  const [traceId, setTraceId] = useState<string>("");
+  const [traceId, setTraceId] = useState<string>(() => initialUrlParams.traceId);
   const [activeMeta, setActiveMeta] = useState<TraceMeta | null>(null);
   const [events, setEvents] = useState<TraceEvent[]>([]);
   const [lineage, setLineage] = useState<TraceLineageGraph | null>(null);
@@ -261,7 +282,9 @@ export default function App() {
   const [loopWarningsOpen, setLoopWarningsOpen] = useState(true);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
-  const [filterProjectId, setFilterProjectId] = useState(() => localStorage.getItem("aero_filterProjectId") || "");
+  const [filterProjectId, setFilterProjectId] = useState(
+    () => initialUrlParams.projectId || localStorage.getItem("aero_filterProjectId") || ""
+  );
   const [filterEnvironment, setFilterEnvironment] = useState("");
   const [stateViewMode, setStateViewMode] = useState<"human" | "raw">("human");
 
@@ -287,12 +310,20 @@ export default function App() {
     if (filterProjectId) localStorage.setItem("aero_filterProjectId", filterProjectId);
     else localStorage.removeItem("aero_filterProjectId");
   }, [filterProjectId]);
-  const [viewMode, setViewMode] = useState<"projects" | "trace" | "waterfall" | "topology" | "lineage">("projects");
+  const [viewMode, setViewMode] = useState<"projects" | "trace" | "waterfall" | "topology" | "lineage">(() => {
+    if (initialUrlParams.view) return initialUrlParams.view;
+    if (initialUrlParams.traceId) return "trace";
+    return "projects";
+  });
 
   useEffect(() => {
+    if (!urlViewAppliedRef.current && (initialUrlParams.view || initialUrlParams.traceId)) {
+      urlViewAppliedRef.current = true;
+      return;
+    }
     if (filterProjectId) setViewMode("trace");
     else setViewMode("projects");
-  }, [filterProjectId]);
+  }, [filterProjectId, initialUrlParams.view, initialUrlParams.traceId]);
 
   const uniqueProjects = useMemo(() => {
     const projs = new Set<string>();

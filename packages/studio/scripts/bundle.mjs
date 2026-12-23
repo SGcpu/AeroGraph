@@ -79,6 +79,26 @@ function fixRelativeEsmExtensions(dir) {
 fixRelativeEsmExtensions(targetCollector);
 fixRelativeEsmExtensions(targetAerorepl);
 
+// Record real bundled aerorepl & studio versions so `aerograph repl --version` reports accurately.
+try {
+  const studioPkg = JSON.parse(fs.readFileSync(path.join(studioRoot, "package.json"), "utf-8"));
+  const replPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "packages", "aerorepl", "package.json"), "utf-8"));
+  fs.writeFileSync(
+    path.join(targetAerorepl, "bundle-meta.json"),
+    JSON.stringify(
+      {
+        aeroreplVersion: String(replPkg.version || "0.5.5"),
+        studioVersion: String(studioPkg.version || "0.5.6")
+      },
+      null,
+      2
+    ) + "\n",
+    "utf-8"
+  );
+} catch (err) {
+  console.warn(`[studio] Warning: failed to write aerorepl bundle-meta.json: ${err?.message || err}`);
+}
+
 // Ensure POSIX LF line endings on CLI entrypoints (macOS/Linux shebang requirement)
 for (const entry of [
   path.join(studioRoot, "dist", "cli.js"),
