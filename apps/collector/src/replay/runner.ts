@@ -35,6 +35,84 @@ export interface SpawnRunOptions {
   inboundOverrides?: Record<string, string>;
 }
 
+function isPythonCommand(cmd: string | undefined): boolean {
+  if (!cmd) return false;
+  const base = path.basename(cmd).toLowerCase();
+  return base === "python" || base === "python3" || base === "python.exe" || base === "python3.exe";
+}
+
+function resolveVenvPythonBinary(virtualEnv: string): string | null {
+  const candidates = process.platform === "win32"
+    ? [
+        path.join(virtualEnv, "Scripts", "python.exe"),
+        path.join(virtualEnv, "Scripts", "python3.exe")
+      ]
+    : [
+        path.join(virtualEnv, "bin", "python"),
+        path.join(virtualEnv, "bin", "python3")
+      ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function detectPythonVirtualEnv(projectRoot: string, resolvedCommand: string[]): string | null {
+  const candidates: string[] = [];
+  if (process.env.VIRTUAL_ENV) {
+    candidates.push(process.env.VIRTUAL_ENV);
+  }
+  const scriptArg = resolvedCommand.slice(1).find((arg) => arg && !arg.startsWith("-") && arg.endsWith(".py"));
+  if (scriptArg) {
+    const scriptDir = path.dirname(path.resolve(projectRoot, scriptArg));
+    candidates.push(path.join(scriptDir, ".venv"), path.join(scriptDir, "venv"));
+  }
+  candidates.push(path.join(projectRoot, ".venv"), path.join(projectRoot, "venv"));
+
+  for (const candidate of candidates) {
+    if (resolveVenvPythonBinary(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function filterPreForkSidecarEntries(
+  entries: any[],
+  baseTrace: { events?: Array<{ spanId?: string; occurredAt?: string }> } | null | undefined,
+  forkFromSpanId: string | null | undefined
+): any[] {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  if (!forkFromSpanId || !baseTrace?.events?.length) return entries;
+
+  const forkIndex = baseTrace.events.findIndex((e) => e.spanId === forkFromSpanId);
+  if (forkIndex < 0) return entries;
+  if (forkIndex === 0) return [];
+
+  const spanIndexMap = new Map<string, number>();
+  baseTrace.events.forEach((e, idx) => {
+    if (e.spanId) spanIndexMap.set(e.spanId, idx);
+  });
+
+  const forkOccurredAt = baseTrace.events[forkIndex]?.occurredAt;
+  const forkTs = forkOccurredAt ? Date.parse(forkOccurredAt) : NaN;
+
+  return entries.filter((entry) => {
+    if (entry?.spanId && spanIndexMap.has(entry.spanId)) {
+      return spanIndexMap.get(entry.spanId)! < forkIndex;
+    }
+    if (!Number.isNaN(forkTs) && entry?.recordedAt) {
+      const entryTs = Date.parse(entry.recordedAt);
+      if (!Number.isNaN(entryTs)) {
+        return entryTs < forkTs;
+      }
+    }
+    return true;
+  });
+}
+
 export class Runner {
   private pendingInbound = new Map<string, any[]>();
   private pendingLocalRetrievals = new Map<string, any[]>();
@@ -273,6 +351,16 @@ export class Runner {
           parsed.run_id = runId;
           fs.writeFileSync(forkRunFile, JSON.stringify(parsed, null, 2), "utf-8");
           targetCassetteId = runId;
+
+          const baseTrace = baseTraceId ? this.store.getTrace(baseTraceId) : null;
+          if (Array.isArray(parsed.inbound)) {
+            const preForkInbound = filterPreForkSidecarEntries(parsed.inbound, baseTrace, forkFromSpanId);
+            this.pendingInbound.set(runId, preForkInbound);
+          }
+          if (Array.isArray(parsed.localRetrievals)) {
+            const preForkRetrievals = filterPreForkSidecarEntries(parsed.localRetrievals, baseTrace, forkFromSpanId);
+            this.pendingLocalRetrievals.set(runId, preForkRetrievals);
+          }
         }
       } catch (err) {
         console.warn(`[Runner] Could not stage full parent cassette for fork:`, err);
@@ -310,26 +398,22 @@ export class Runner {
     const binary = this.resolveBinary();
     let resolvedCommand = resolveCommandScriptPaths(command, projectRoot);
 
-    const virtualEnv = options.virtualEnv;
+    let virtualEnv = options.virtualEnv ?? null;
     const executablePath = options.executablePath;
 
-    // Resolve interpreter to virtual environment binary if available
-    if (virtualEnv) {
-      const venvBin = process.platform === "win32"
-        ? path.join(virtualEnv, "Scripts")
-        : path.join(virtualEnv, "bin");
+    if (!virtualEnv && !executablePath && isPythonCommand(resolvedCommand[0])) {
+      virtualEnv = detectPythonVirtualEnv(projectRoot, resolvedCommand);
+    }
 
-      if (resolvedCommand[0] === "python" || resolvedCommand[0] === "python3") {
-        const venvPython = process.platform === "win32"
-          ? path.join(venvBin, "python.exe")
-          : path.join(venvBin, "python");
-        if (fs.existsSync(venvPython)) {
-          resolvedCommand = [venvPython, ...resolvedCommand.slice(1)];
-        } else if (executablePath && fs.existsSync(executablePath)) {
-          resolvedCommand = [executablePath, ...resolvedCommand.slice(1)];
-        }
+    // Resolve interpreter to virtual environment binary if available
+    if (virtualEnv && isPythonCommand(resolvedCommand[0])) {
+      const venvPython = resolveVenvPythonBinary(virtualEnv);
+      if (venvPython) {
+        resolvedCommand = [venvPython, ...resolvedCommand.slice(1)];
+      } else if (executablePath && fs.existsSync(executablePath)) {
+        resolvedCommand = [executablePath, ...resolvedCommand.slice(1)];
       }
-    } else if (executablePath && (resolvedCommand[0] === "python" || resolvedCommand[0] === "python3")) {
+    } else if (executablePath && isPythonCommand(resolvedCommand[0])) {
       if (fs.existsSync(executablePath)) {
         resolvedCommand = [executablePath, ...resolvedCommand.slice(1)];
       }
@@ -407,7 +491,7 @@ export class Runner {
       AEROGRAPH_MODE: mode,
       AEROGRAPH_ORCHESTRATOR_URL: process.env.AEROGRAPH_ORCHESTRATOR_URL || "http://127.0.0.1:4318",
       AEROGRAPH_ENDPOINT: process.env.AEROGRAPH_ENDPOINT || "http://127.0.0.1:4317",
-      AEROGRAPH_CASSETTE_RUN_ID: cassetteRunId || runId,
+      AEROGRAPH_CASSETTE_RUN_ID: mode === "fork" ? targetCassetteId : (cassetteRunId || runId),
       AEROGRAPH_THREAD_ID: runId,
       AEROGRAPH_INBOUND_OVERRIDES: options.inboundOverrides ? JSON.stringify(options.inboundOverrides) : "",
       AFR_PROMPT_OVERRIDE: "",

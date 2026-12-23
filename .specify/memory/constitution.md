@@ -1,12 +1,13 @@
 <!--
 Sync Impact Report
 
-- Version change: 1.0.0 → 1.1.0
+- Version change: 1.1.0 → 1.2.0
 - Modified principles:
 	- III. Trace Replayability (NON-NEGOTIABLE) → III. Trace Replayability & Cassette Fidelity (NON-NEGOTIABLE) (expanded to cover cassette integrity, live-step persistence in forks, and determinism)
 - Added principles:
 	- VI. Ephemeral Security & Credential Hygiene (ephemeral CA lifecycle, zero private key persistence, sensitive header/query redaction)
 	- VII. Cross-Language Parity (TypeScript & Python Equality) (first-class parity between Node/TS and Python SDKs)
+	- VIII. Cross-Platform OS Compatibility (Windows, macOS & Linux) (all system-level logic, paths, binaries, and virtual environments must work identically across Windows, macOS, and Linux)
 - Added sections:
 	- Continuous Schema Governance & Drift Prevention
 	- Pre-Push & Release Hygiene Checklist (Mandatory Syncs)
@@ -104,6 +105,22 @@ AeroGraph is inherently cross-language; TypeScript and Python are equal first-cl
 - Replay cassettes recorded from a Python agent MUST be replayable by a Node.js agent
 	(and vice versa) for equivalent workflow topologies.
 
+### VIII. Cross-Platform OS Compatibility (Windows, macOS & Linux)
+All system-level updates—including process spawning, file/path resolution, binary discovery,
+CLI entrypoints, and virtual environment handling—MUST be written to work reliably across
+**Windows**, **macOS**, and **Linux**.
+
+- **Path & Separator Hygiene**: Never hardcode OS-specific path separators (`/` or `\`) or
+	`PATH` delimiters (`;` or `:`). Always use `path.join` / `path.resolve`, `path.delimiter`,
+	and `os.tmpdir()` / `os.homedir()`.
+- **Virtual Environment & Interpreter Resolution**: Python virtual environment resolution MUST
+	handle both Windows (`Scripts/python.exe`, `Scripts/python3.exe`) and POSIX (`bin/python`,
+	`bin/python3` on macOS/Linux), and auto-detect active or project-local `.venv` / `venv`
+	environments when `virtualEnv` / `executablePath` are not explicitly provided.
+- **Line Endings & Executables**: CLI entrypoints and shell scripts MUST preserve LF (`\n`)
+	shebangs for macOS/Linux, resolve `.exe` extensions on Windows, and avoid OS-specific
+	shell commands in Node/Python runtime code.
+
 ## Architecture & Persistence Constraints
 
 - **Modular Boundaries**: The backend, UI, CLI (`aerorepl`), and adapters MUST remain modular.
@@ -168,4 +185,4 @@ Before pushing any commit or branch to GitHub, developers and agents MUST verify
 	- Replayability and cassette fidelity.
 	- Pre-push hygiene checklist compliance (`drift:check` passing).
 
-**Version**: 1.1.0 | **Ratified**: 2026-05-20 | **Last Amended**: 2026-09-13
+**Version**: 1.2.0 | **Ratified**: 2026-05-20 | **Last Amended**: 2026-12-23

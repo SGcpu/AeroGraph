@@ -21,12 +21,17 @@ describe("schema-exporter: generateArtifactInMemory", () => {
     const artifact = generateArtifactInMemory();
     const schema = artifact.traceEventSchema as any;
 
-    // The Zod discriminated union produces `anyOf` in JSON Schema
-    const anyOf: any[] = schema.definitions?.TraceEvent?.anyOf ?? schema.anyOf ?? [];
-    expect(anyOf.length).toBeGreaterThan(0);
+    // The Zod discriminated union produces `oneOf` in Zod v4 (or `anyOf` in v3)
+    const branches: any[] =
+      schema.definitions?.TraceEvent?.oneOf ??
+      schema.definitions?.TraceEvent?.anyOf ??
+      schema.oneOf ??
+      schema.anyOf ??
+      [];
+    expect(branches.length).toBeGreaterThan(0);
 
     // Extract all `kind` const values from the union members
-    const kinds = anyOf
+    const kinds = branches
       .map((branch: any) => branch?.properties?.kind?.const)
       .filter(Boolean);
 

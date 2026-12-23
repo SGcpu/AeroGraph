@@ -23,7 +23,7 @@ export const otlpAnyValueSchema = z.union([
   z.object({ doubleValue: z.number() }),
   z.object({
     arrayValue: z.object({
-      values: z.array(z.lazy((): z.ZodTypeAny => otlpAnyValueSchema)).optional()
+      values: z.array(z.lazy((): z.ZodType => otlpAnyValueSchema)).optional()
     })
   }),
 ]);
