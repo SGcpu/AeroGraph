@@ -107,7 +107,7 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
   });
 
   // Get run by ID
-  app.get("/v1/runs/:id", (req: Request, res: Response) => {
+  app.get("/v1/runs/:id", (req: Request<{ id: string }>, res: Response) => {
     const run = store.getRunById(req.params.id);
     if (!run) {
       return res.status(404).json({ error: `Run with ID ${req.params.id} not found` });
@@ -219,7 +219,7 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
   });
 
   // Cancel a run
-  app.post("/v1/runs/:id/cancel", (req: Request, res: Response) => {
+  app.post("/v1/runs/:id/cancel", (req: Request<{ id: string }>, res: Response) => {
     const run = store.getRunById(req.params.id);
     if (!run) {
       return res.status(404).json({ error: `Run with ID ${req.params.id} not found` });
@@ -243,7 +243,7 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
   }
   const inputWaitStates = new Map<string, PendingInputState>();
 
-  app.post("/v1/runs/:id/input-wait", (req: Request, res: Response) => {
+  app.post("/v1/runs/:id/input-wait", (req: Request<{ id: string }>, res: Response) => {
     const runId = req.params.id;
     const { turn, prompt, spanId } = req.body || {};
     inputWaitStates.set(runId, {
@@ -255,7 +255,7 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
     res.json({ ok: true, waiting: true });
   });
 
-  app.get("/v1/runs/:id/input-wait", (req: Request, res: Response) => {
+  app.get("/v1/runs/:id/input-wait", (req: Request<{ id: string }>, res: Response) => {
     const state = inputWaitStates.get(req.params.id);
     if (!state) {
       return res.json({ waiting: false, turn: null, prompt: null });
@@ -263,7 +263,7 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
     res.json(state);
   });
 
-  app.post("/v1/runs/:id/input-submit", (req: Request, res: Response) => {
+  app.post("/v1/runs/:id/input-submit", (req: Request<{ id: string }>, res: Response) => {
     const runId = req.params.id;
     const { turn, payload } = req.body || {};
     const prev = inputWaitStates.get(runId);
@@ -277,26 +277,26 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
     res.json({ ok: true, waiting: false });
   });
 
-  app.post("/v1/runs/:id/inbound", (req: Request, res: Response) => {
+  app.post("/v1/runs/:id/inbound", (req: Request<{ id: string }>, res: Response) => {
     const runId = req.params.id;
     runner.addInboundTurn(runId, req.body || {});
     res.status(201).json({ ok: true });
   });
 
-  app.get("/v1/runs/:id/inbound", (req: Request, res: Response) => {
+  app.get("/v1/runs/:id/inbound", (req: Request<{ id: string }>, res: Response) => {
     const runId = req.params.id;
     const run = store.getRunById(runId);
     const inbound = runner.getInboundTurns(runId, run?.projectRoot);
     res.json({ inbound });
   });
 
-  app.post("/v1/runs/:id/local-retrievals", (req: Request, res: Response) => {
+  app.post("/v1/runs/:id/local-retrievals", (req: Request<{ id: string }>, res: Response) => {
     const runId = req.params.id;
     runner.addLocalRetrieval(runId, req.body || {});
     res.status(201).json({ ok: true });
   });
 
-  app.get("/v1/runs/:id/local-retrievals", (req: Request, res: Response) => {
+  app.get("/v1/runs/:id/local-retrievals", (req: Request<{ id: string }>, res: Response) => {
     const runId = req.params.id;
     const run = store.getRunById(runId);
     const localRetrievals = runner.getLocalRetrievals(runId, run?.projectRoot);
@@ -315,7 +315,7 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
 
   // POST /v1/sessions
   app.post("/v1/sessions", (req: Request, res: Response) => {
-    const { runId } = req.body;
+    const { runId } = req.body ?? {};
     const run = store.getRunById(runId);
     if (!run) {
       return res.status(404).json({ error: `Run ${runId} not found` });
@@ -333,7 +333,7 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
   });
 
   // GET /v1/sessions/:id
-  app.get("/v1/sessions/:id", (req: Request, res: Response) => {
+  app.get("/v1/sessions/:id", (req: Request<{ id: string }>, res: Response) => {
     const session = sessions.get(req.params.id);
     if (!session) {
       return res.status(404).json({ error: `Session ${req.params.id} not found` });
@@ -342,7 +342,7 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
   });
 
   // POST /v1/sessions/:id/step
-  app.post("/v1/sessions/:id/step", (req: Request, res: Response) => {
+  app.post("/v1/sessions/:id/step", (req: Request<{ id: string }>, res: Response) => {
     const session = sessions.get(req.params.id);
     if (!session) {
       return res.status(404).json({ error: `Session ${req.params.id} not found` });
@@ -357,24 +357,24 @@ export function createOrchestratorApp(store: SqliteTraceStore, runner: Runner): 
   });
 
   // POST /v1/sessions/:id/override
-  app.post("/v1/sessions/:id/override", (req: Request, res: Response) => {
+  app.post("/v1/sessions/:id/override", (req: Request<{ id: string }>, res: Response) => {
     const session = sessions.get(req.params.id);
     if (!session) {
       return res.status(404).json({ error: `Session ${req.params.id} not found` });
     }
-    const { spanId, value } = req.body;
+    const { spanId, value } = req.body ?? {};
     session.overrides[spanId] = value;
     runner.setOverride(session.runId, spanId, value);
     res.json({ ok: true, spanId, overridden: true });
   });
 
   // POST /v1/sessions/:id/rewind
-  app.post("/v1/sessions/:id/rewind", (req: Request, res: Response) => {
+  app.post("/v1/sessions/:id/rewind", (req: Request<{ id: string }>, res: Response) => {
     const session = sessions.get(req.params.id);
     if (!session) {
       return res.status(404).json({ error: `Session ${req.params.id} not found` });
     }
-    const steps = Number(req.body.steps ?? 1);
+    const steps = Number((req.body ?? {}).steps ?? 1);
     session.currentStep = Math.max(0, session.currentStep - steps);
 
     const trace = store.getTrace(session.traceId);

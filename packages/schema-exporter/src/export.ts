@@ -5,7 +5,6 @@
  * Converts @aerograph/contracts Zod schemas to JSON Schema artifacts.
  */
 
-import { zodToJsonSchema } from "zod-to-json-schema";
 import { z } from "zod";
 import { readFileSync, writeFileSync, mkdirSync } from "fs";
 import {
@@ -81,46 +80,24 @@ export interface Manifest {
   artifacts: string[];
 }
 
-/**
- * Export JSON Schema artifacts for the current schemaVersion to disk.
- */
-export function exportSchemas(options?: { dryRun?: boolean }): ExportResult {
-  const versionConfig = getCurrentVersionConfig();
-  const { schemaVersion } = versionConfig;
-  const now = new Date().toISOString();
+const JSON_SCHEMA_OPTIONS = {
+  target: "draft-07" as const,
+  unrepresentable: "any" as const,
+  io: "input" as const,
+};
 
-  // Build JSON Schema from Zod schemas
-  const traceEventJsonSchema = zodToJsonSchema(traceEventSchema, {
-    name: "TraceEvent",
-    errorMessages: false,
-    $refStrategy: "none"
-  });
+function toDraft07Schema(schema: z.ZodType) {
+  return z.toJSONSchema(schema, JSON_SCHEMA_OPTIONS);
+}
 
-  const traceJsonSchema = zodToJsonSchema(traceSchema, {
-    name: "Trace",
-    errorMessages: false,
-    $refStrategy: "none"
-  });
+function buildExportedSchemas() {
+  const traceEventJsonSchema = toDraft07Schema(traceEventSchema);
+  const traceJsonSchema = toDraft07Schema(traceSchema);
+  const traceMetaJsonSchema = toDraft07Schema(traceMetaSchema);
+  const traceWithMetaJsonSchema = toDraft07Schema(traceWithMetaSchema);
+  const traceListResponseJsonSchema = toDraft07Schema(traceListResponseSchema);
 
-  const traceMetaJsonSchema = zodToJsonSchema(traceMetaSchema, {
-    name: "TraceMeta",
-    errorMessages: false,
-    $refStrategy: "none"
-  });
-
-  const traceWithMetaJsonSchema = zodToJsonSchema(traceWithMetaSchema, {
-    name: "TraceWithMeta",
-    errorMessages: false,
-    $refStrategy: "none"
-  });
-
-  const traceListResponseJsonSchema = zodToJsonSchema(traceListResponseSchema, {
-    name: "TraceListResponse",
-    errorMessages: false,
-    $refStrategy: "none"
-  });
-
-  const rawSchema = zodToJsonSchema(z.object({
+  const namedSchemas = {
     TraceEventKind: traceEventKindSchema,
     TraceEventStatus: traceEventStatusSchema,
     TelemetryModelInfo: telemetryModelInfoSchema,
@@ -160,16 +137,54 @@ export function exportSchemas(options?: { dryRun?: boolean }): ExportResult {
     TraceMeta: traceMetaSchema,
     TraceWithMeta: traceWithMetaSchema,
     TraceListResponse: traceListResponseSchema
-  }), {
-    name: "AeroGraph",
-    errorMessages: false,
-    $refStrategy: "root"
-  }) as any;
+  };
 
+  const registry = z.registry<{ id: string }>();
+  for (const [id, schema] of Object.entries(namedSchemas)) {
+    registry.add(schema, { id });
+  }
+
+  const rawSchema = z.toJSONSchema(z.object(namedSchemas), {
+    ...JSON_SCHEMA_OPTIONS,
+    metadata: registry,
+    reused: "ref"
+  }) as Record<string, unknown>;
+
+  const { $schema: _ignored, definitions: rawDefinitions, ...aeroGraphDef } = rawSchema;
   const pythonCodegenSchema = {
     $schema: "https://json-schema.org/draft-07/schema#",
-    definitions: rawSchema.definitions
+    definitions: {
+      ...(typeof rawDefinitions === "object" && rawDefinitions !== null ? rawDefinitions : {}),
+      AeroGraph: aeroGraphDef
+    }
   };
+
+  return {
+    traceEventJsonSchema,
+    traceJsonSchema,
+    traceMetaJsonSchema,
+    traceWithMetaJsonSchema,
+    traceListResponseJsonSchema,
+    pythonCodegenSchema
+  };
+}
+
+/**
+ * Export JSON Schema artifacts for the current schemaVersion to disk.
+ */
+export function exportSchemas(options?: { dryRun?: boolean }): ExportResult {
+  const versionConfig = getCurrentVersionConfig();
+  const { schemaVersion } = versionConfig;
+  const now = new Date().toISOString();
+
+  const {
+    traceEventJsonSchema,
+    traceJsonSchema,
+    traceMetaJsonSchema,
+    traceWithMetaJsonSchema,
+    traceListResponseJsonSchema,
+    pythonCodegenSchema
+  } = buildExportedSchemas();
 
   const artifact: SchemaArtifact = {
     $schema: "https://json-schema.org/draft-07/schema#",
@@ -227,70 +242,17 @@ export function readCommittedArtifact(schemaVersion: string): SchemaArtifact {
  * Used for drift detection without touching disk.
  */
 export function generateArtifactInMemory(): SchemaArtifact {
-  // Use a fixed timestamp placeholder so we can compare structure without time noise
   const versionConfig = getCurrentVersionConfig();
   const { schemaVersion } = versionConfig;
 
-  const traceEventJsonSchema = zodToJsonSchema(traceEventSchema, {
-    name: "TraceEvent",
-    errorMessages: false,
-    $refStrategy: "none"
-  });
-  const traceJsonSchema = zodToJsonSchema(traceSchema, { name: "Trace", errorMessages: false, $refStrategy: "none" });
-  const traceMetaJsonSchema = zodToJsonSchema(traceMetaSchema, { name: "TraceMeta", errorMessages: false, $refStrategy: "none" });
-  const traceWithMetaJsonSchema = zodToJsonSchema(traceWithMetaSchema, { name: "TraceWithMeta", errorMessages: false, $refStrategy: "none" });
-  const traceListResponseJsonSchema = zodToJsonSchema(traceListResponseSchema, { name: "TraceListResponse", errorMessages: false, $refStrategy: "none" });
-
-  const rawSchema = zodToJsonSchema(z.object({
-    TraceEventKind: traceEventKindSchema,
-    TraceEventStatus: traceEventStatusSchema,
-    TelemetryModelInfo: telemetryModelInfoSchema,
-    TelemetryUsage: telemetryUsageSchema,
-    ActorKind: actorKindSchema,
-    Actor: actorSchema,
-    AgentActor: agentActorSchema,
-    ToolActor: toolActorSchema,
-    SystemActor: systemActorSchema,
-    LinkRel: linkRelSchema,
-    TraceLink: traceLinkSchema,
-    PromptPayload: promptPayloadSchema,
-    StreamingTelemetry: streamingTelemetrySchema,
-    ResponsePayload: responsePayloadSchema,
-    ToolCallPayload: toolCallPayloadSchema,
-    ToolResultPayload: toolResultPayloadSchema,
-    HandoffPayload: handoffPayloadSchema,
-    ErrorPayload: errorPayloadSchema,
-    StateSnapshotPayload: stateSnapshotPayloadSchema,
-    RetrieverDocument: retrieverDocumentSchema,
-    RetrieverPayload: retrieverPayloadSchema,
-    CheckpointPayload: checkpointPayloadSchema,
-    PromptEvent: promptEventSchema,
-    ResponseEvent: responseEventSchema,
-    ToolCallEvent: toolCallEventSchema,
-    ToolResultEvent: toolResultEventSchema,
-    HandoffEvent: handoffEventSchema,
-    ErrorEvent: errorEventSchema,
-    NoteEvent: noteEventSchema,
-    StateSnapshotEvent: stateSnapshotEventSchema,
-    RetrieverEvent: retrieverEventSchema,
-    CheckpointEvent: checkpointEventSchema,
-    HumanInputPayload: humanInputPayloadSchema,
-    HumanInputEvent: humanInputEventSchema,
-    TraceEvent: traceEventSchema,
-    Trace: traceSchema,
-    TraceMeta: traceMetaSchema,
-    TraceWithMeta: traceWithMetaSchema,
-    TraceListResponse: traceListResponseSchema
-  }), {
-    name: "AeroGraph",
-    errorMessages: false,
-    $refStrategy: "root"
-  }) as any;
-
-  const pythonCodegenSchema = {
-    $schema: "https://json-schema.org/draft-07/schema#",
-    definitions: rawSchema.definitions
-  };
+  const {
+    traceEventJsonSchema,
+    traceJsonSchema,
+    traceMetaJsonSchema,
+    traceWithMetaJsonSchema,
+    traceListResponseJsonSchema,
+    pythonCodegenSchema
+  } = buildExportedSchemas();
 
   return {
     $schema: "https://json-schema.org/draft-07/schema#",

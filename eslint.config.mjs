@@ -5,7 +5,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: ["**/dist/**", "**/node_modules/**", "**/.venv/**", "**/coverage/**", "**/*.config.*"]
+    ignores: ["**/dist/**", "**/node_modules/**", "**/.venv/**", "**/coverage/**", "**/*.config.*", "packages/studio/collector/**", "packages/studio/web-dist/**"]
   },
   {
     rules: {

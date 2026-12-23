@@ -6,7 +6,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Any, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
+from pydantic import AwareDatetime, BaseModel, Field, RootModel
 
 
 class Model(RootModel[Any]):
@@ -33,22 +33,16 @@ class TraceEventStatus(Enum):
 
 
 class TelemetryModelInfo(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     name: Annotated[str, Field(min_length=1)]
     provider: Annotated[str | None, Field(min_length=1)] = None
     version: Annotated[str | None, Field(min_length=1)] = None
 
 
 class TelemetryUsage(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    inputTokens: Annotated[int | None, Field(ge=0)] = None
-    outputTokens: Annotated[int | None, Field(ge=0)] = None
-    totalTokens: Annotated[int | None, Field(ge=0)] = None
-    cachedTokens: Annotated[int | None, Field(ge=0)] = None
+    inputTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    outputTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    totalTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    cachedTokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
 
 
 class ActorKind(Enum):
@@ -57,57 +51,74 @@ class ActorKind(Enum):
     system = 'system'
 
 
+class AgentActor(BaseModel):
+    kind: Literal['agent']
+    id: Annotated[str, Field(min_length=1)]
+    name: Annotated[str | None, Field(min_length=1)] = None
+
+
+class ToolActor(BaseModel):
+    kind: Literal['tool']
+    id: Annotated[str, Field(min_length=1)]
+    name: Annotated[str | None, Field(min_length=1)] = None
+
+
+class SystemActor(BaseModel):
+    kind: Literal['system']
+    id: Annotated[str, Field(min_length=1)]
+    name: Annotated[str | None, Field(min_length=1)] = None
+
+
 class LinkRel(Enum):
     follows = 'follows'
     caused_by = 'caused_by'
     handoff_to = 'handoff_to'
 
 
+class TraceLink(BaseModel):
+    rel: LinkRel
+    spanId: Annotated[str, Field(min_length=1)]
+
+
+class PromptPayload(BaseModel):
+    text: str
+    model: TelemetryModelInfo | None = None
+
+
 class StreamingTelemetry(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     timeToFirstTokenMs: float
     totalDurationMs: float
     tokensPerSecond: float
     tokenCount: float
 
 
+class ResponsePayload(BaseModel):
+    text: str
+    streamingTelemetry: StreamingTelemetry | None = None
+    model: TelemetryModelInfo | None = None
+    usage: TelemetryUsage | None = None
+
+
 class ToolCallPayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     input: dict[str, Any]
 
 
 class ToolResultPayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     output: dict[str, Any]
 
 
 class HandoffPayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     fromAgentId: Annotated[str, Field(min_length=1)]
     toAgentId: Annotated[str, Field(min_length=1)]
     reason: str | None = None
 
 
 class ErrorPayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     message: Annotated[str, Field(min_length=1)]
     details: dict[str, Any] = {}
 
 
 class StateSnapshotPayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     nodeName: str
     stateHash: str
     stateDiff: dict[str, Any]
@@ -116,47 +127,249 @@ class StateSnapshotPayload(BaseModel):
 
 
 class RetrieverDocument(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     pageContent: str
     metadata: dict[str, Any]
     score: float | None = None
 
 
+class RetrieverPayload(BaseModel):
+    query: str
+    documents: list[RetrieverDocument]
+
+
 class CheckpointPayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     checkpointId: str
     reason: str
     state: dict[str, Any]
 
 
-class SchemaVersion(Enum):
+class FieldSchema2(Enum):
     field_1_1_0 = '1.1.0'
     field_1_0_0 = '1.0.0'
 
 
-class ParentSpanId(RootModel[str]):
+class FieldSchema51(RootModel[str]):
     root: Annotated[str, Field(min_length=1)]
 
 
-class ReplaySource(Enum):
+class FieldSchema131(Enum):
     cache = 'cache'
     live = 'live'
 
 
-class TokensSaved(RootModel[int]):
-    root: Annotated[int, Field(ge=0)]
+class FieldSchema151(RootModel[int]):
+    root: Annotated[int, Field(ge=0, le=9007199254740991)]
 
 
-class ReplayLatencyMs(RootModel[float]):
+class FieldSchema161(RootModel[float]):
     root: Annotated[float, Field(ge=0.0)]
 
 
-class LocalSeq(RootModel[int]):
-    root: Annotated[int, Field(ge=0)]
+class FieldSchema231(RootModel[int]):
+    root: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class ResponseEvent(BaseModel):
+    schemaVersion: FieldSchema2
+    traceId: Annotated[str, Field(min_length=1)]
+    spanId: Annotated[str, Field(min_length=1)]
+    parentSpanId: FieldSchema51 | None
+    occurredAt: AwareDatetime
+    actor: AgentActor
+    status: TraceEventStatus
+    title: Annotated[str | None, Field(min_length=1)] = None
+    links: list[TraceLink] | None = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    projectId: Annotated[str | None, Field(min_length=1)] = None
+    environment: Annotated[str | None, Field(min_length=1)] = None
+    tags: dict[str, str] | None = None
+    replaySource: FieldSchema131 | None = None
+    requestKey: str | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
+    streamingPreserved: bool | None = None
+    overridden: bool | None = None
+    decision: str | None = None
+    matchedPattern: str | None = None
+    effectiveClass: str | None = None
+    branchId: str | None = None
+    localSeq: FieldSchema231 | None = None
+    kind: Literal['response']
+    payload: ResponsePayload
+
+
+class ToolCallEvent(BaseModel):
+    schemaVersion: FieldSchema2
+    traceId: Annotated[str, Field(min_length=1)]
+    spanId: Annotated[str, Field(min_length=1)]
+    parentSpanId: FieldSchema51 | None
+    occurredAt: AwareDatetime
+    actor: ToolActor
+    status: TraceEventStatus
+    title: Annotated[str | None, Field(min_length=1)] = None
+    links: list[TraceLink] | None = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    projectId: Annotated[str | None, Field(min_length=1)] = None
+    environment: Annotated[str | None, Field(min_length=1)] = None
+    tags: dict[str, str] | None = None
+    replaySource: FieldSchema131 | None = None
+    requestKey: str | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
+    streamingPreserved: bool | None = None
+    overridden: bool | None = None
+    decision: str | None = None
+    matchedPattern: str | None = None
+    effectiveClass: str | None = None
+    branchId: str | None = None
+    localSeq: FieldSchema231 | None = None
+    kind: Literal['tool_call']
+    payload: ToolCallPayload
+
+
+class ToolResultEvent(BaseModel):
+    schemaVersion: FieldSchema2
+    traceId: Annotated[str, Field(min_length=1)]
+    spanId: Annotated[str, Field(min_length=1)]
+    parentSpanId: FieldSchema51 | None
+    occurredAt: AwareDatetime
+    actor: ToolActor
+    status: TraceEventStatus
+    title: Annotated[str | None, Field(min_length=1)] = None
+    links: list[TraceLink] | None = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    projectId: Annotated[str | None, Field(min_length=1)] = None
+    environment: Annotated[str | None, Field(min_length=1)] = None
+    tags: dict[str, str] | None = None
+    replaySource: FieldSchema131 | None = None
+    requestKey: str | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
+    streamingPreserved: bool | None = None
+    overridden: bool | None = None
+    decision: str | None = None
+    matchedPattern: str | None = None
+    effectiveClass: str | None = None
+    branchId: str | None = None
+    localSeq: FieldSchema231 | None = None
+    kind: Literal['tool_result']
+    payload: ToolResultPayload
+
+
+class HandoffEvent(BaseModel):
+    schemaVersion: FieldSchema2
+    traceId: Annotated[str, Field(min_length=1)]
+    spanId: Annotated[str, Field(min_length=1)]
+    parentSpanId: FieldSchema51 | None
+    occurredAt: AwareDatetime
+    actor: SystemActor
+    status: TraceEventStatus
+    title: Annotated[str | None, Field(min_length=1)] = None
+    links: list[TraceLink] | None = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    projectId: Annotated[str | None, Field(min_length=1)] = None
+    environment: Annotated[str | None, Field(min_length=1)] = None
+    tags: dict[str, str] | None = None
+    replaySource: FieldSchema131 | None = None
+    requestKey: str | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
+    streamingPreserved: bool | None = None
+    overridden: bool | None = None
+    decision: str | None = None
+    matchedPattern: str | None = None
+    effectiveClass: str | None = None
+    branchId: str | None = None
+    localSeq: FieldSchema231 | None = None
+    kind: Literal['handoff']
+    payload: HandoffPayload
+
+
+class StateSnapshotEvent(BaseModel):
+    schemaVersion: FieldSchema2
+    traceId: Annotated[str, Field(min_length=1)]
+    spanId: Annotated[str, Field(min_length=1)]
+    parentSpanId: FieldSchema51 | None
+    occurredAt: AwareDatetime
+    actor: SystemActor
+    status: TraceEventStatus
+    title: Annotated[str | None, Field(min_length=1)] = None
+    links: list[TraceLink] | None = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    projectId: Annotated[str | None, Field(min_length=1)] = None
+    environment: Annotated[str | None, Field(min_length=1)] = None
+    tags: dict[str, str] | None = None
+    replaySource: FieldSchema131 | None = None
+    requestKey: str | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
+    streamingPreserved: bool | None = None
+    overridden: bool | None = None
+    decision: str | None = None
+    matchedPattern: str | None = None
+    effectiveClass: str | None = None
+    branchId: str | None = None
+    localSeq: FieldSchema231 | None = None
+    kind: Literal['state_snapshot']
+    payload: StateSnapshotPayload
+
+
+class RetrieverEvent(BaseModel):
+    schemaVersion: FieldSchema2
+    traceId: Annotated[str, Field(min_length=1)]
+    spanId: Annotated[str, Field(min_length=1)]
+    parentSpanId: FieldSchema51 | None
+    occurredAt: AwareDatetime
+    actor: ToolActor
+    status: TraceEventStatus
+    title: Annotated[str | None, Field(min_length=1)] = None
+    links: list[TraceLink] | None = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    projectId: Annotated[str | None, Field(min_length=1)] = None
+    environment: Annotated[str | None, Field(min_length=1)] = None
+    tags: dict[str, str] | None = None
+    replaySource: FieldSchema131 | None = None
+    requestKey: str | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
+    streamingPreserved: bool | None = None
+    overridden: bool | None = None
+    decision: str | None = None
+    matchedPattern: str | None = None
+    effectiveClass: str | None = None
+    branchId: str | None = None
+    localSeq: FieldSchema231 | None = None
+    kind: Literal['retriever']
+    payload: RetrieverPayload
+
+
+class CheckpointEvent(BaseModel):
+    schemaVersion: FieldSchema2
+    traceId: Annotated[str, Field(min_length=1)]
+    spanId: Annotated[str, Field(min_length=1)]
+    parentSpanId: FieldSchema51 | None
+    occurredAt: AwareDatetime
+    actor: SystemActor
+    status: TraceEventStatus
+    title: Annotated[str | None, Field(min_length=1)] = None
+    links: list[TraceLink] | None = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    projectId: Annotated[str | None, Field(min_length=1)] = None
+    environment: Annotated[str | None, Field(min_length=1)] = None
+    tags: dict[str, str] | None = None
+    replaySource: FieldSchema131 | None = None
+    requestKey: str | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
+    streamingPreserved: bool | None = None
+    overridden: bool | None = None
+    decision: str | None = None
+    matchedPattern: str | None = None
+    effectiveClass: str | None = None
+    branchId: str | None = None
+    localSeq: FieldSchema231 | None = None
+    kind: Literal['checkpoint']
+    payload: CheckpointPayload
 
 
 class Channel(Enum):
@@ -166,14 +379,40 @@ class Channel(Enum):
 
 
 class HumanInputPayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     channel: Channel = 'stdin'
-    turn: Annotated[int, Field(ge=0)]
+    turn: Annotated[int, Field(ge=0, le=9007199254740991)]
     prompt: str
     text: str
     edited: bool | None = None
+
+
+class HumanInputEvent(BaseModel):
+    schemaVersion: FieldSchema2
+    traceId: Annotated[str, Field(min_length=1)]
+    spanId: Annotated[str, Field(min_length=1)]
+    parentSpanId: FieldSchema51 | None
+    occurredAt: AwareDatetime
+    actor: SystemActor
+    status: TraceEventStatus
+    title: Annotated[str | None, Field(min_length=1)] = None
+    links: list[TraceLink] | None = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    projectId: Annotated[str | None, Field(min_length=1)] = None
+    environment: Annotated[str | None, Field(min_length=1)] = None
+    tags: dict[str, str] | None = None
+    replaySource: FieldSchema131 | None = None
+    requestKey: str | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
+    streamingPreserved: bool | None = None
+    overridden: bool | None = None
+    decision: str | None = None
+    matchedPattern: str | None = None
+    effectiveClass: str | None = None
+    branchId: str | None = None
+    localSeq: FieldSchema231 | None = None
+    kind: Literal['human_input']
+    payload: HumanInputPayload
 
 
 class RootSpanId(RootModel[str]):
@@ -181,9 +420,6 @@ class RootSpanId(RootModel[str]):
 
 
 class DerivedFrom(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     baseTraceId: Annotated[str, Field(min_length=1)]
     forkedFromSpanId: Annotated[str, Field(min_length=1)]
 
@@ -195,9 +431,6 @@ class Mode(Enum):
 
 
 class ReplayRun(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     runId: Annotated[str, Field(min_length=1)]
     mode: Mode
     cassetteRunId: str | None = None
@@ -205,13 +438,10 @@ class ReplayRun(BaseModel):
 
 
 class TraceMeta(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     traceId: Annotated[str, Field(min_length=1)]
     createdAt: AwareDatetime
     updatedAt: AwareDatetime
-    eventCount: Annotated[int, Field(ge=0)]
+    eventCount: Annotated[int, Field(ge=0, le=9007199254740991)]
     rootSpanId: RootSpanId | None
     derivedFrom: DerivedFrom | None = None
     projectId: Annotated[str | None, Field(min_length=1)] = None
@@ -220,605 +450,109 @@ class TraceMeta(BaseModel):
     replayRun: ReplayRun | None = None
 
 
-class Id(RootModel[str]):
-    root: Annotated[str, Field(min_length=1)]
-
-
-class Name(RootModel[str]):
-    root: Annotated[str, Field(min_length=1)]
-
-
-class AgentActor(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    kind: Literal['agent']
-    id: Annotated[str, Field(min_length=1)]
-    name: Annotated[str | None, Field(min_length=1)] = None
-
-
-class HumanInputPayloadModel(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    channel: Channel = 'stdin'
-    turn: Annotated[int, Field(ge=0)]
-    prompt: str
-    text: str
-    edited: bool | None = None
-
-
-class BranchId(RootModel[str | None]):
-    root: str | None
-
-
-class Decision(RootModel[str | None]):
-    root: str | None
-
-
-class DurationMs(RootModel[int]):
-    root: Annotated[int, Field(ge=0)]
-
-
-class EffectiveClass(RootModel[str | None]):
-    root: str | None
-
-
-class Environment(RootModel[str]):
-    root: Annotated[str, Field(min_length=1)]
-
-
-class LocalSeqModel(RootModel[LocalSeq | None]):
-    root: LocalSeq | None
-
-
-class MatchedPattern(RootModel[str | None]):
-    root: str | None
-
-
-class OccurredAt(RootModel[AwareDatetime]):
-    root: AwareDatetime
-
-
-class Overridden(RootModel[bool | None]):
-    root: bool | None
-
-
-class ParentSpanIdModel(RootModel[ParentSpanId | None]):
-    root: ParentSpanId | None
-
-
-class ProjectId(RootModel[str]):
-    root: Annotated[str, Field(min_length=1)]
-
-
-class ReplayLatencyMsModel(RootModel[ReplayLatencyMs | None]):
-    root: ReplayLatencyMs | None
-
-
-class ReplaySourceModel(RootModel[ReplaySource | None]):
-    root: ReplaySource | None
-
-
-class RequestKey(RootModel[str | None]):
-    root: str | None
-
-
-class SpanId(RootModel[str]):
-    root: Annotated[str, Field(min_length=1)]
-
-
-class StreamingPreserved(RootModel[bool | None]):
-    root: bool | None
-
-
-class Tags(RootModel[dict[str, str]]):
-    root: dict[str, str]
-
-
-class Title(RootModel[str]):
-    root: Annotated[str, Field(min_length=1)]
-
-
-class TokensSavedModel(RootModel[TokensSaved | None]):
-    root: TokensSaved | None
-
-
-class TraceId(RootModel[str]):
-    root: Annotated[str, Field(min_length=1)]
-
-
-class RetrieverPayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    query: str
-    documents: list[RetrieverDocument]
-
-
-class SystemActor(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    kind: Literal['system']
-    id: Annotated[str, Field(min_length=1)]
-    name: Annotated[str | None, Field(min_length=1)] = None
-
-
-class ToolActor(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    kind: Literal['tool']
-    id: Annotated[str, Field(min_length=1)]
-    name: Annotated[str | None, Field(min_length=1)] = None
-
-
-class TraceLink(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    rel: LinkRel
-    spanId: Annotated[str, Field(min_length=1)]
-
-
-class ReplayRun1(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    runId: Annotated[str, Field(min_length=1)]
-    mode: Mode
-    cassetteRunId: str | None = None
-    sourceTraceId: str | None = None
-
-
-class TraceMetaModel(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    traceId: Annotated[str, Field(min_length=1)]
-    createdAt: AwareDatetime
-    updatedAt: AwareDatetime
-    eventCount: Annotated[int, Field(ge=0)]
-    rootSpanId: RootSpanId | None
-    derivedFrom: DerivedFrom | None = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    isDeleted: bool | None = None
-    replayRun: ReplayRun1 | None = None
+class TraceListResponse(BaseModel):
+    traces: list[TraceMeta]
 
 
 class Actor(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     kind: ActorKind
     id: Annotated[str, Field(min_length=1)]
     name: Annotated[str | None, Field(min_length=1)] = None
 
 
-class PromptPayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    text: str
-    model: TelemetryModelInfo | None = None
-
-
-class ResponsePayload(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    text: str
-    streamingTelemetry: StreamingTelemetry | None = None
-    model: TelemetryModelInfo | None = None
-    usage: TelemetryUsage | None = None
-
-
-class TraceListResponse(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    traces: list[TraceMetaModel]
-
-
-class Links(RootModel[list[TraceLink] | None]):
-    root: Annotated[list[TraceLink] | None, Field(validate_default=True)] = []
-
-
-class RetrieverEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
-    traceId: Annotated[str, Field(min_length=1)]
-    spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
-    occurredAt: AwareDatetime
-    actor: ToolActor
-    status: TraceEventStatus
-    title: Annotated[str | None, Field(min_length=1)] = None
-    links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
-    requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
-    streamingPreserved: bool | None = None
-    overridden: bool | None = None
-    decision: str | None = None
-    matchedPattern: str | None = None
-    effectiveClass: str | None = None
-    branchId: str | None = None
-    localSeq: LocalSeq | None = None
-    kind: Literal['retriever']
-    payload: RetrieverPayload
-
-
-class StateSnapshotEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
-    traceId: Annotated[str, Field(min_length=1)]
-    spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
-    occurredAt: AwareDatetime
-    actor: SystemActor
-    status: TraceEventStatus
-    title: Annotated[str | None, Field(min_length=1)] = None
-    links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
-    requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
-    streamingPreserved: bool | None = None
-    overridden: bool | None = None
-    decision: str | None = None
-    matchedPattern: str | None = None
-    effectiveClass: str | None = None
-    branchId: str | None = None
-    localSeq: LocalSeq | None = None
-    kind: Literal['state_snapshot']
-    payload: StateSnapshotPayload
-
-
-class ToolCallEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
-    traceId: Annotated[str, Field(min_length=1)]
-    spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
-    occurredAt: AwareDatetime
-    actor: ToolActor
-    status: TraceEventStatus
-    title: Annotated[str | None, Field(min_length=1)] = None
-    links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
-    requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
-    streamingPreserved: bool | None = None
-    overridden: bool | None = None
-    decision: str | None = None
-    matchedPattern: str | None = None
-    effectiveClass: str | None = None
-    branchId: str | None = None
-    localSeq: LocalSeq | None = None
-    kind: Literal['tool_call']
-    payload: ToolCallPayload
-
-
-class ToolResultEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
-    traceId: Annotated[str, Field(min_length=1)]
-    spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
-    occurredAt: AwareDatetime
-    actor: ToolActor
-    status: TraceEventStatus
-    title: Annotated[str | None, Field(min_length=1)] = None
-    links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
-    requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
-    streamingPreserved: bool | None = None
-    overridden: bool | None = None
-    decision: str | None = None
-    matchedPattern: str | None = None
-    effectiveClass: str | None = None
-    branchId: str | None = None
-    localSeq: LocalSeq | None = None
-    kind: Literal['tool_result']
-    payload: ToolResultPayload
-
-
 class PromptEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
+    schemaVersion: FieldSchema2
     traceId: Annotated[str, Field(min_length=1)]
     spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
+    parentSpanId: FieldSchema51 | None
     occurredAt: AwareDatetime
     actor: AgentActor
     status: TraceEventStatus
     title: Annotated[str | None, Field(min_length=1)] = None
-    links: Annotated[list[TraceLink], Field(validate_default=True)] = []
-    durationMs: Annotated[int | None, Field(ge=0)] = None
+    links: list[TraceLink] | None = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
     projectId: Annotated[str | None, Field(min_length=1)] = None
     environment: Annotated[str | None, Field(min_length=1)] = None
     tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
+    replaySource: FieldSchema131 | None = None
     requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
     streamingPreserved: bool | None = None
     overridden: bool | None = None
     decision: str | None = None
     matchedPattern: str | None = None
     effectiveClass: str | None = None
     branchId: str | None = None
-    localSeq: LocalSeq | None = None
+    localSeq: FieldSchema231 | None = None
     kind: Literal['prompt']
     payload: PromptPayload
 
 
-class ResponseEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
-    traceId: Annotated[str, Field(min_length=1)]
-    spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
-    occurredAt: AwareDatetime
-    actor: AgentActor
-    status: TraceEventStatus
-    title: Annotated[str | None, Field(min_length=1)] = None
-    links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
-    requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
-    streamingPreserved: bool | None = None
-    overridden: bool | None = None
-    decision: str | None = None
-    matchedPattern: str | None = None
-    effectiveClass: str | None = None
-    branchId: str | None = None
-    localSeq: LocalSeq | None = None
-    kind: Literal['response']
-    payload: ResponsePayload
-
-
-class HandoffEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
-    traceId: Annotated[str, Field(min_length=1)]
-    spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
-    occurredAt: AwareDatetime
-    actor: SystemActor
-    status: TraceEventStatus
-    title: Annotated[str | None, Field(min_length=1)] = None
-    links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
-    requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
-    streamingPreserved: bool | None = None
-    overridden: bool | None = None
-    decision: str | None = None
-    matchedPattern: str | None = None
-    effectiveClass: str | None = None
-    branchId: str | None = None
-    localSeq: LocalSeq | None = None
-    kind: Literal['handoff']
-    payload: HandoffPayload
-
-
 class ErrorEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
+    schemaVersion: FieldSchema2
     traceId: Annotated[str, Field(min_length=1)]
     spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
+    parentSpanId: FieldSchema51 | None
     occurredAt: AwareDatetime
     actor: Actor
     status: TraceEventStatus
     title: Annotated[str | None, Field(min_length=1)] = None
     links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
     projectId: Annotated[str | None, Field(min_length=1)] = None
     environment: Annotated[str | None, Field(min_length=1)] = None
     tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
+    replaySource: FieldSchema131 | None = None
     requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
     streamingPreserved: bool | None = None
     overridden: bool | None = None
     decision: str | None = None
     matchedPattern: str | None = None
     effectiveClass: str | None = None
     branchId: str | None = None
-    localSeq: LocalSeq | None = None
+    localSeq: FieldSchema231 | None = None
     kind: Literal['error']
     payload: ErrorPayload
 
 
 class NoteEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
+    schemaVersion: FieldSchema2
     traceId: Annotated[str, Field(min_length=1)]
     spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
+    parentSpanId: FieldSchema51 | None
     occurredAt: AwareDatetime
     actor: Actor
     status: TraceEventStatus
     title: Annotated[str | None, Field(min_length=1)] = None
     links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
+    durationMs: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
     projectId: Annotated[str | None, Field(min_length=1)] = None
     environment: Annotated[str | None, Field(min_length=1)] = None
     tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
+    replaySource: FieldSchema131 | None = None
     requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
+    tokensSaved: FieldSchema151 | None = None
+    replayLatencyMs: FieldSchema161 | None = None
     streamingPreserved: bool | None = None
     overridden: bool | None = None
     decision: str | None = None
     matchedPattern: str | None = None
     effectiveClass: str | None = None
     branchId: str | None = None
-    localSeq: LocalSeq | None = None
+    localSeq: FieldSchema231 | None = None
     kind: Literal['note']
     payload: dict[str, Any]
 
 
-class CheckpointEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
-    traceId: Annotated[str, Field(min_length=1)]
-    spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
-    occurredAt: AwareDatetime
-    actor: SystemActor
-    status: TraceEventStatus
-    title: Annotated[str | None, Field(min_length=1)] = None
-    links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
-    requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
-    streamingPreserved: bool | None = None
-    overridden: bool | None = None
-    decision: str | None = None
-    matchedPattern: str | None = None
-    effectiveClass: str | None = None
-    branchId: str | None = None
-    localSeq: LocalSeq | None = None
-    kind: Literal['checkpoint']
-    payload: CheckpointPayload
-
-
-class HumanInputEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
-    traceId: Annotated[str, Field(min_length=1)]
-    spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
-    occurredAt: AwareDatetime
-    actor: SystemActor
-    status: TraceEventStatus
-    title: Annotated[str | None, Field(min_length=1)] = None
-    links: list[TraceLink] | None = None
-    durationMs: Annotated[int | None, Field(ge=0)] = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
-    requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
-    streamingPreserved: bool | None = None
-    overridden: bool | None = None
-    decision: str | None = None
-    matchedPattern: str | None = None
-    effectiveClass: str | None = None
-    branchId: str | None = None
-    localSeq: LocalSeq | None = None
-    kind: Literal['human_input']
-    payload: HumanInputPayloadModel
-
-
-class PromptEventModel(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: SchemaVersion
-    traceId: Annotated[str, Field(min_length=1)]
-    spanId: Annotated[str, Field(min_length=1)]
-    parentSpanId: ParentSpanId | None
-    occurredAt: AwareDatetime
-    actor: AgentActor
-    status: TraceEventStatus
-    title: Annotated[str | None, Field(min_length=1)] = None
-    links: Annotated[list[TraceLink], Field(validate_default=True)] = []
-    durationMs: Annotated[int | None, Field(ge=0)] = None
-    projectId: Annotated[str | None, Field(min_length=1)] = None
-    environment: Annotated[str | None, Field(min_length=1)] = None
-    tags: dict[str, str] | None = None
-    replaySource: ReplaySource | None = None
-    requestKey: str | None = None
-    tokensSaved: TokensSaved | None = None
-    replayLatencyMs: ReplayLatencyMs | None = None
-    streamingPreserved: bool | None = None
-    overridden: bool | None = None
-    decision: str | None = None
-    matchedPattern: str | None = None
-    effectiveClass: str | None = None
-    branchId: str | None = None
-    localSeq: LocalSeq | None = None
-    kind: Literal['prompt']
-    payload: PromptPayload
-
-
 class Trace(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     traceId: Annotated[str, Field(min_length=1)]
     createdAt: AwareDatetime
     rootSpanId: RootSpanId | None
     events: list[
-        PromptEventModel
+        PromptEvent
         | ResponseEvent
         | ToolCallEvent
         | ToolResultEvent
@@ -833,12 +567,9 @@ class Trace(BaseModel):
 
 
 class TraceWithMeta(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    meta: TraceMetaModel
+    meta: TraceMeta
     events: list[
-        PromptEventModel
+        PromptEvent
         | ResponseEvent
         | ToolCallEvent
         | ToolResultEvent
@@ -853,9 +584,6 @@ class TraceWithMeta(BaseModel):
 
 
 class AeroGraph(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     TraceEventKind_1: Annotated[TraceEventKind, Field(alias='TraceEventKind')]
     TraceEventStatus_1: Annotated[TraceEventStatus, Field(alias='TraceEventStatus')]
     TelemetryModelInfo_1: Annotated[
@@ -899,7 +627,7 @@ class AeroGraph(BaseModel):
     HumanInputPayload_1: Annotated[HumanInputPayload, Field(alias='HumanInputPayload')]
     HumanInputEvent_1: Annotated[HumanInputEvent, Field(alias='HumanInputEvent')]
     TraceEvent: (
-        PromptEventModel
+        PromptEvent
         | ResponseEvent
         | ToolCallEvent
         | ToolResultEvent

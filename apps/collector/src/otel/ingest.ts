@@ -12,7 +12,7 @@ export function createOtlpIngestHandler(store: SqliteTraceStore): RequestHandler
       if (!parseResult.success) {
         res.status(400).json({
           error: "Invalid OTLP Export Request",
-          details: parseResult.error.errors,
+          details: parseResult.error.issues,
         });
         return;
       }
@@ -33,7 +33,7 @@ export function createOtlpIngestHandler(store: SqliteTraceStore): RequestHandler
              res.status(400).json({
               error: "OTLP spans produced invalid AeroGraph events",
               spanId: event.spanId,
-              details: e.errors,
+              details: e.issues,
             });
             return;
           }

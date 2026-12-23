@@ -155,11 +155,12 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   });
 
   app.post("/v1/project/config", (req, res) => {
+    const body = req.body ?? {};
     const projectRoot = resolveProjectRootForProject(
-      req.body.projectId as string | undefined,
-      req.body.projectRoot as string | undefined
+      body.projectId as string | undefined,
+      body.projectRoot as string | undefined
     );
-    const { yamlContent, command } = req.body;
+    const { yamlContent, command } = body;
     try {
       const dotAerograph = path.join(projectRoot, ".aerograph");
       if (!fs.existsSync(dotAerograph)) {
@@ -321,23 +322,24 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       return res.status(404).json({ error: `Trace ${traceId} not found` });
     }
 
+    const body = req.body ?? {};
     const linkedRun = store.getRunByTraceId(traceId);
-    let cassetteRunId = req.body.cassetteRunId as string | undefined;
+    let cassetteRunId = body.cassetteRunId as string | undefined;
     if (!cassetteRunId && linkedRun) {
       cassetteRunId = linkedRun.cassetteRunId || linkedRun.runId;
     }
 
-    const projectRoot = (req.body.projectRoot as string) || linkedRun?.projectRoot || process.cwd();
-    const virtualEnv = (req.body.virtualEnv as string) ?? linkedRun?.virtualEnv ?? null;
-    const executablePath = (req.body.executablePath as string) ?? linkedRun?.executablePath ?? null;
-    const entrypoint = (req.body.entrypoint as string) ?? linkedRun?.entrypoint ?? null;
+    const projectRoot = (body.projectRoot as string) || linkedRun?.projectRoot || process.cwd();
+    const virtualEnv = (body.virtualEnv as string) ?? linkedRun?.virtualEnv ?? null;
+    const executablePath = (body.executablePath as string) ?? linkedRun?.executablePath ?? null;
+    const entrypoint = (body.entrypoint as string) ?? linkedRun?.entrypoint ?? null;
 
     if (!cassetteRunId || !cassetteExists(cassetteRunId, projectRoot)) {
       return res.status(409).json({ error: "No cassette linked. Re-record this run" });
     }
 
     const config = loadProjectConfig(projectRoot);
-    const command = (req.body.command as string[]) || linkedRun?.command || config?.command || ["python", "agent.py"];
+    const command = (body.command as string[]) || linkedRun?.command || config?.command || ["python", "agent.py"];
 
     const newTraceId = `t_${nanoid(12)}`;
     const runId = store.createRun({
@@ -384,11 +386,12 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       return res.status(400).json({ error: parseResult.error.message });
     }
 
+    const body = req.body ?? {};
     const { forkFromSpanId, overrides, projectConfigYaml } = parseResult.data;
     const linkedRun = store.getRunByTraceId(traceId);
     let projectRoot =
       parseResult.data.projectRoot ||
-      (req.body.projectRoot as string) ||
+      (body.projectRoot as string) ||
       linkedRun?.projectRoot ||
       process.cwd();
 
@@ -454,7 +457,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
 
     const executionMode: RunMode = parseResult.data.mode === "record" ? "record" : "fork";
 
-    let cassetteRunId = parseResult.data.cassetteRunId || (req.body.cassetteRunId as string | undefined);
+    let cassetteRunId = parseResult.data.cassetteRunId || ((req.body ?? {}).cassetteRunId as string | undefined);
     if (executionMode === "record") {
       cassetteRunId = undefined;
     } else if (!cassetteRunId && linkedRun) {
@@ -595,7 +598,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const webDistDir = resolveWebDistDir(options.webDistDir);
   if (webDistDir) {
     app.use(express.static(webDistDir));
-    app.get("*", (req, res, next) => {
+    app.get("/{*splat}", (req, res, next) => {
       if (req.path.startsWith("/v1/") || req.path === "/health") {
         next();
         return;

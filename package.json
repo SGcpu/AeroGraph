@@ -32,6 +32,6 @@
     "security:check": "python tools/check_security_hygiene.py"
   },
   "devDependencies": {
-    "@langchain/core": "^1.2.2"
+    "@langchain/core": "^1.5.1"
   }
 }
