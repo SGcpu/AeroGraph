@@ -1,8 +1,8 @@
 type RGB = readonly [number, number, number];
 
-// "Aero" in the silver of the wing, "repl" in the blue of the graph.
-const SILVER: { rgb: RGB; ansi256: number } = { rgb: [217, 221, 226], ansi256: 253 };
-const BLUE: { rgb: RGB; ansi256: number } = { rgb: [96, 156, 196], ansi256: 74 };
+// "Aero" in crisp zinc-100, "repl" in signal amber to match the Carbon Monochrome + Amber studio.
+const SILVER: { rgb: RGB; ansi256: number } = { rgb: [244, 244, 245], ansi256: 255 };
+const BLUE: { rgb: RGB; ansi256: number } = { rgb: [245, 158, 11], ansi256: 214 };
 
 const LARGE_FONT: Record<string, string[]> = {
   A: [
@@ -228,9 +228,9 @@ export function renderAereplBanner(
   const oneLine = `${tagline} · v${version}`;
   const caption =
     oneLine.length <= textWidth
-      ? [`${paint("\x1b[36m", tagline)} ${paint("\x1b[90m", `· v${version}`)}`]
+      ? [`${paint("\x1b[37m", tagline)} ${paint("\x1b[90m", `· v${version}`)}`]
       : [
-          ...wrapText(tagline, textWidth).map((t) => paint("\x1b[36m", t)),
+          ...wrapText(tagline, textWidth).map((t) => paint("\x1b[37m", t)),
           paint("\x1b[90m", `v${version}`)
         ];
 
