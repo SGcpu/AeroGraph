@@ -27,7 +27,7 @@ export function getInstalledStudioVersion(): string {
   } catch {
     // fallback
   }
-  return "0.5.0";
+  return "0.5.6";
 }
 
 /**
@@ -128,8 +128,8 @@ export async function runUpgradeCommand(options: UpgradeOptions = {}): Promise<{
     console.log(
       renderBox("Upgrade Check Failed", [
         `${icons.err} Could not reach npm registry: ${ansi.dim}${err?.message || err}${ansi.reset}`,
-        `${icons.bullet} Manual upgrade: ${ansi.brightCyan}npm install -g @aerograph/studio@latest aerograph-studio@latest${ansi.reset}`,
-        `${icons.bullet} One-shot run:   ${ansi.brightCyan}npx @aerograph/studio@latest up${ansi.reset}`
+        `${icons.bullet} Manual upgrade: ${ansi.white}npm install -g @aerograph/studio@latest aerograph-studio@latest${ansi.reset}`,
+        `${icons.bullet} One-shot run:   ${ansi.white}npx @aerograph/studio@latest up${ansi.reset}`
       ])
     );
     throw err;
@@ -148,14 +148,14 @@ export async function runUpgradeCommand(options: UpgradeOptions = {}): Promise<{
 
   console.log(
     renderBox("Update Available", [
-      `${icons.dotWarn} Installed: ${ansi.yellow}v${current}${ansi.reset}`,
+      `${icons.dotWarn} Installed: ${ansi.amber}v${current}${ansi.reset}`,
       `${icons.dotOn} Latest:    ${ansi.green}${ansi.bold}v${latest}${ansi.reset} (${tag})`
     ])
   );
 
   if (options.check) {
     console.log(
-      `\n${icons.arrow} Run ${ansi.brightCyan}aerograph-studio upgrade${ansi.reset} to install v${latest}.\n`
+      `\n${icons.arrow} Run ${ansi.white}aerograph-studio upgrade${ansi.reset} to install v${latest}.\n`
     );
     return { current, latest, upToDate: false, upgraded: false };
   }
@@ -175,7 +175,7 @@ export async function runUpgradeCommand(options: UpgradeOptions = {}): Promise<{
       renderBox("Automatic Upgrade Failed", [
         `${icons.err} Failed to launch npm: ${ansi.dim}${err?.message || err}${ansi.reset}`,
         `${icons.bullet} Run manually:`,
-        `  ${ansi.brightCyan}npm install -g @aerograph/studio@${latest} aerograph-studio@${latest}${ansi.reset}`
+        `  ${ansi.white}npm install -g @aerograph/studio@${latest} aerograph-studio@${latest}${ansi.reset}`
       ])
     );
     throw err;
@@ -186,9 +186,9 @@ export async function runUpgradeCommand(options: UpgradeOptions = {}): Promise<{
       renderBox("Automatic Upgrade Failed", [
         `${icons.err} npm install exited with code ${exitCode}`,
         `${icons.bullet} Try with elevated permissions or run:`,
-        `  ${ansi.brightCyan}npm install -g @aerograph/studio@${latest} aerograph-studio@${latest}${ansi.reset}`,
+        `  ${ansi.white}npm install -g @aerograph/studio@${latest} aerograph-studio@${latest}${ansi.reset}`,
         `${icons.bullet} Or run without global install:`,
-        `  ${ansi.brightCyan}npx @aerograph/studio@${latest} up${ansi.reset}`
+        `  ${ansi.white}npx @aerograph/studio@${latest} up${ansi.reset}`
       ])
     );
     throw new Error(`npm install exited with code ${exitCode}`);
@@ -215,7 +215,7 @@ export async function runUpgradeCommand(options: UpgradeOptions = {}): Promise<{
   console.log(
     renderBox("Upgrade Complete", [
       `${icons.ok} Upgraded ${ansi.dim}v${current}${ansi.reset} ${icons.arrow} ${ansi.green}${ansi.bold}v${latest}${ansi.reset}`,
-      `${icons.bullet} Launch with: ${ansi.brightCyan}aerograph-studio up${ansi.reset}`
+      `${icons.bullet} Launch with: ${ansi.white}aerograph-studio up${ansi.reset}`
     ])
   );
 

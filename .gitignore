@@ -53,6 +53,7 @@ INTERNAL_OPERATIONS.md
 .aerograph/
 packages/studio/collector/
 packages/studio/web-dist/
+packages/studio/aerorepl/
 .agent-replay/
 *.exe
 

@@ -656,7 +656,10 @@ export function createProgram(customClient?: AereplClient): Command {
   const config = getProjectConfig();
   const client =
     customClient ||
-    new AereplClient(config.orchestratorUrl, config.collectorUrl);
+    new AereplClient(
+      process.env.AEROGRAPH_ORCHESTRATOR_URL || config.orchestratorUrl,
+      process.env.AEROGRAPH_COLLECTOR_URL || config.collectorUrl
+    );
   const webUrl = resolveWebUiUrl(client.collectorUrl);
 
   const program = new Command();

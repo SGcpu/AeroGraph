@@ -9,9 +9,11 @@ const repoRoot = path.resolve(studioRoot, "..", "..");
 
 const collectorDist = path.join(repoRoot, "apps", "collector", "dist");
 const webDist = path.join(repoRoot, "apps", "web", "dist");
+const aeroreplDist = path.join(repoRoot, "packages", "aerorepl", "dist");
 
 const targetCollector = path.join(studioRoot, "collector");
 const targetWebDist = path.join(studioRoot, "web-dist");
+const targetAerorepl = path.join(studioRoot, "aerorepl");
 
 if (!fs.existsSync(path.join(collectorDist, "server.js"))) {
   throw new Error(
@@ -23,12 +25,23 @@ if (!fs.existsSync(path.join(webDist, "index.html"))) {
     `Missing built Web UI at ${webDist}. Run "npm run build -w apps-web" first.`
   );
 }
+if (!fs.existsSync(path.join(aeroreplDist, "cli.js"))) {
+  throw new Error(
+    `Missing built aerorepl CLI at ${aeroreplDist}. Run "npm run build -w @aerograph/aerorepl" first.`
+  );
+}
 
 fs.rmSync(targetCollector, { recursive: true, force: true });
 fs.cpSync(collectorDist, targetCollector, { recursive: true });
 
 fs.rmSync(targetWebDist, { recursive: true, force: true });
 fs.cpSync(webDist, targetWebDist, { recursive: true });
+
+fs.rmSync(targetAerorepl, { recursive: true, force: true });
+fs.cpSync(aeroreplDist, targetAerorepl, {
+  recursive: true,
+  filter: (src) => !/\.(test|spec)\.(js|d\.ts|js\.map|d\.ts\.map)$/.test(src)
+});
 
 /**
  * Ensures all relative ESM specifiers inside bundled collector/*.js have explicit
@@ -64,13 +77,19 @@ function fixRelativeEsmExtensions(dir) {
 }
 
 fixRelativeEsmExtensions(targetCollector);
+fixRelativeEsmExtensions(targetAerorepl);
 
 // Ensure POSIX LF line endings on CLI entrypoints (macOS/Linux shebang requirement)
-const studioCliJs = path.join(studioRoot, "dist", "cli.js");
-if (fs.existsSync(studioCliJs)) {
-  const cliText = fs.readFileSync(studioCliJs, "utf-8").replace(/\r\n/g, "\n");
-  fs.writeFileSync(studioCliJs, cliText, "utf-8");
+for (const entry of [
+  path.join(studioRoot, "dist", "cli.js"),
+  path.join(targetAerorepl, "cli.js")
+]) {
+  if (fs.existsSync(entry)) {
+    const cliText = fs.readFileSync(entry, "utf-8").replace(/\r\n/g, "\n");
+    fs.writeFileSync(entry, cliText, "utf-8");
+  }
 }
 
 console.log(`[studio] Bundled collector -> ${targetCollector}`);
 console.log(`[studio] Bundled web-dist  -> ${targetWebDist}`);
+console.log(`[studio] Bundled aerorepl  -> ${targetAerorepl}`);

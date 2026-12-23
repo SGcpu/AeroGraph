@@ -338,11 +338,13 @@ npx aerograph-studio up
 # Or install globally and use `aerograph` directly:
 npm install -g @aerograph/studio
 aerograph            # show status & quick commands
-aerograph up         # (or: aerograph launch) start Collector + Orchestrator + Web UI
+aerograph up         # (or: aerograph launch) start Collector + Orchestrator + Web UI (press r + Enter for aerorepl)
+aerograph up --repl  # start services and drop straight into bundled aerorepl
+aerograph repl       # open bundled aerorepl CLI (passes all subcommands & flags through)
 aerograph upgrade    # check for & install updates
 ```
 
-Flags: `--port <port>` (default `4317`), `--orch-port <port>` (default `4318`), `--db <path>` (default `.aerograph/afr.sqlite`), `--no-open`.
+Flags: `--port <port>` (default `4317`), `--orch-port <port>` (default `4318`), `--db <path>` (default `.aerograph/afr.sqlite`), `--no-open`, `--repl`.
 
 > **Note:** The unscoped `aerograph` package on npm is an unrelated third-party project. Official AeroGraph packages are published under the `@aerograph/*` scope and `aerograph-studio`.
 

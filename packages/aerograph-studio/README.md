@@ -14,6 +14,8 @@ npx aerograph-studio up
 npm install -g aerograph-studio
 aerograph            # Show environment status & quick commands
 aerograph up         # (or: aerograph launch) Start Collector, Orchestrator & Web UI
+aerograph up --repl  # Start services and open bundled aerorepl right in this terminal
+aerograph repl       # Open bundled aerorepl CLI (passes all subcommands & flags through)
 aerograph upgrade    # Check for & install the latest release
 ```
 
