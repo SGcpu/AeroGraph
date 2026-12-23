@@ -38,6 +38,13 @@ function getInstalledAeroreplVersion(): string {
   try {
     const __filename = fileURLToPath(import.meta.url);
     const __dirname = path.dirname(__filename);
+    const bundleMetaPath = path.resolve(__dirname, "bundle-meta.json");
+    if (fs.existsSync(bundleMetaPath)) {
+      const meta = JSON.parse(fs.readFileSync(bundleMetaPath, "utf-8"));
+      if (meta?.aeroreplVersion && meta?.studioVersion) {
+        return `${String(meta.aeroreplVersion).trim()} (bundled in @aerograph/studio ${String(meta.studioVersion).trim()})`;
+      }
+    }
     const pkgPath = path.resolve(__dirname, "..", "package.json");
     const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
     if (typeof parsed.version === "string" && parsed.version.trim()) {

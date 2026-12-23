@@ -16,25 +16,34 @@ npx @aerograph/studio up
 npm install -g @aerograph/studio
 
 aerograph            # Show environment status & quick commands
+aerograph init       # 3-question setup wizard (.aerograph/aerograph.project.yaml + aerograph.replay.yaml)
 aerograph up         # (or: aerograph launch) Start Collector, Orchestrator & Web UI
+aerograph up -d      # Run Studio detached in the background (stop with 'aerograph down')
 aerograph up --repl  # Start services and drop straight into aerorepl
+aerograph down       # Stop background Studio daemon
+aerograph open       # Open Web UI (or: aerograph open <traceId> --view waterfall)
+aerograph demo       # Emit a sample RAG + tool-call demo trace into the local Collector
 aerograph repl       # Open bundled aerorepl CLI / interactive session (alias: aerograph aerorepl)
-aerograph status     # Check Collector (:4317), Orchestrator (:4318), replay-core & aerorepl
-aerograph upgrade    # Check for & install the latest release
+aerograph status     # Check Collector (:4317), Orchestrator (:4318), replay-core, aerorepl & daemon
+aerograph upgrade    # Check for & install latest release + check Python SDK sync
 ```
 
-## What `aerograph up` Starts
-- **Collector + Web UI (`http://127.0.0.1:4317`)**: Ingests trace events, stores SQLite state (`.aerograph/afr.sqlite`), and serves the prebuilt Carbon Monochrome + Signal Amber Web Studio (with Waterfall, Analytics, Topology, Lineage & Fork Compare).
-- **Orchestrator (`http://127.0.0.1:4318`)**: Coordinates deterministic replay, cassette slicing, model swapping, and live fork-and-resume.
-- **Replay Proxy (`aerograph-replay-core`)**: Automatically downloaded on first run from [GitHub Releases](https://github.com/SGcpu/AeroGraph/releases) with mandatory SHA-256 verification and cached in `~/.aerograph/bin/`.
-- **Bundled `aerorepl` CLI**: Type **`r` + Enter** inside a running `aerograph up` terminal (or run `aerograph repl [args...]` from any terminal) to inspect traces, stats, span configs, diffs, and fork sessions without installing a second package.
+## Interactive Hotkeys Inside `aerograph up`
+- **`r` + Enter** — Open bundled `aerorepl` in the same terminal (`Ctrl+C` inside returns to Studio)
+- **`o` + Enter** — Reopen Web Studio in your browser
+- **`s` + Enter** — Print live summary (traces recorded, forked count, tokens saved, active runs)
+- **`l` + Enter** — Toggle verbose Collector HTTP request logs
+- **`d` + Enter** — Load a sample RAG + tool-call demo trace (prompted automatically on first run)
+- **`q` + Enter** or **`Ctrl+C`** — Stop all services cleanly
 
-## Options
+## Options (`aerograph up`)
 - `--port <port>`: Collector + Web UI port (default `4317`)
 - `--orch-port <port>`: Orchestrator port (default `4318`)
 - `--db <path>`: SQLite database path (default `.aerograph/afr.sqlite`)
 - `--no-open`: Do not open the browser automatically
 - `--repl`: Launch `aerorepl` immediately in the same terminal once services are ready
+- `-d, --daemon`: Run detached in the background (`~/.aerograph/studio.pid.json`, logs in `~/.aerograph/studio.log`)
+- `--verbose`: Start with Collector HTTP request logging enabled
 
 ## `aerorepl` Pass-Through Examples
 ```sh

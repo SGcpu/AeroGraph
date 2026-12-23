@@ -4,10 +4,26 @@ import { Command } from "commander";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
+import { readDaemonState, stopStudioDaemon } from "./daemon.js";
+import { emitDemoTrace } from "./demo.js";
+import { runInitCommand } from "./init.js";
 import { resolveAeroreplCliPath, runAeroreplSubprocess } from "./repl.js";
-import { resolveCollectorModule, runUpCommand } from "./up.js";
+import { openBrowserUrl, resolveCollectorModule, runUpCommand } from "./up.js";
 import { ansi, icons, renderBox, renderStudioBanner } from "./ui.js";
 import { getInstalledStudioVersion, runUpgradeCommand } from "./upgrade.js";
+
+export function buildStudioOpenUrl(
+  port = 4317,
+  traceId?: string,
+  view?: string
+): string {
+  const base = `http://127.0.0.1:${port}`;
+  const params = new URLSearchParams();
+  if (traceId) params.set("traceId", traceId);
+  if (view) params.set("view", view);
+  const qs = params.toString();
+  return qs ? `${base}/?${qs}` : base;
+}
 
 async function checkEndpoint(url: string): Promise<boolean> {
   try {
@@ -44,24 +60,31 @@ export async function renderStudioStatus(port = 4317, orchPort = 4318): Promise<
     ? `${icons.dotOn} aerorepl CLI:        ${ansi.green}Ready${ansi.reset} ${ansi.dim}(bundled · aerograph repl)${ansi.reset}`
     : `${icons.dotWarn} aerorepl CLI:        ${ansi.amber}Not bundled${ansi.reset}`;
 
-  console.log(
-    renderBox("Environment Status", [
-      `${collectorOk ? icons.dotOn : icons.dotOff} Collector + Web UI:  ${collectorOk ? `${ansi.green}Online${ansi.reset}  (http://127.0.0.1:${port})` : `${ansi.dim}Offline${ansi.reset} (http://127.0.0.1:${port})`}`,
-      `${orchOk ? icons.dotOn : icons.dotOff} Orchestrator:        ${orchOk ? `${ansi.green}Online${ansi.reset}  (http://127.0.0.1:${orchPort})` : `${ansi.dim}Offline${ansi.reset} (http://127.0.0.1:${orchPort})`}`,
-      `${binaryStatus}`,
-      `${replStatus}`
-    ])
-  );
+  const daemon = readDaemonState();
+  const statusLines = [
+    `${collectorOk ? icons.dotOn : icons.dotOff} Collector + Web UI:  ${collectorOk ? `${ansi.green}Online${ansi.reset}  (http://127.0.0.1:${port})` : `${ansi.dim}Offline${ansi.reset} (http://127.0.0.1:${port})`}`,
+    `${orchOk ? icons.dotOn : icons.dotOff} Orchestrator:        ${orchOk ? `${ansi.green}Online${ansi.reset}  (http://127.0.0.1:${orchPort})` : `${ansi.dim}Offline${ansi.reset} (http://127.0.0.1:${orchPort})`}`,
+    `${binaryStatus}`,
+    `${replStatus}`
+  ];
+  if (daemon) {
+    statusLines.push(
+      `${icons.dotOn} Background Daemon:   ${ansi.green}Running${ansi.reset} ${ansi.dim}(PID ${daemon.pid} · logs: ${daemon.logFile})${ansi.reset}`
+    );
+  }
+
+  console.log(renderBox("Environment Status", statusLines));
 
   console.log("");
   console.log(
     renderBox("Quick Commands", [
-      `${icons.arrow} ${ansi.white}aerograph up${ansi.reset} ${ansi.dim}(or launch)${ansi.reset}      Launch Collector, Orchestrator & Web UI`,
-      `${icons.arrow} ${ansi.amber}aerograph up --repl${ansi.reset}              Launch services & open aerorepl here`,
-      `${icons.arrow} ${ansi.amber}aerograph repl [args...]${ansi.reset}         Open aerorepl CLI / interactive session`,
-      `${icons.arrow} ${ansi.white}aerograph status${ansi.reset}                 Check services, replay-core & aerorepl`,
-      `${icons.arrow} ${ansi.white}aerograph upgrade${ansi.reset}                Check for & install the latest release`,
-      `${icons.arrow} ${ansi.white}aerograph upgrade --check${ansi.reset}        Check for updates without installing`
+      `${icons.arrow} ${ansi.white}aerograph init${ansi.reset}                   Set up project config & replay policy`,
+      `${icons.arrow} ${ansi.white}aerograph up${ansi.reset} ${ansi.dim}(-d / --repl)${ansi.reset}        Launch Studio (daemon or with aerorepl)`,
+      `${icons.arrow} ${ansi.white}aerograph down${ansi.reset}                   Stop background Studio daemon`,
+      `${icons.arrow} ${ansi.amber}aerograph repl [args...]${ansi.reset}         Open bundled aerorepl CLI / session`,
+      `${icons.arrow} ${ansi.white}aerograph open [traceId]${ansi.reset}         Open Web UI (or trace/waterfall view)`,
+      `${icons.arrow} ${ansi.white}aerograph demo${ansi.reset}                   Load a sample RAG + tool trace`,
+      `${icons.arrow} ${ansi.white}aerograph upgrade${ansi.reset}                Update Studio & check Python SDK sync`
     ])
   );
   console.log("");
@@ -89,17 +112,84 @@ export function createStudioProgram(): Command {
     .option("--db <path>", "SQLite database path", ".aerograph/afr.sqlite")
     .option("--no-open", "Do not open browser automatically")
     .option("--repl", "Open aerorepl immediately in this terminal once services are ready", false)
-    .action(async (opts: { port: number; orchPort: number; db: string; open: boolean; repl: boolean }) => {
+    .option("-d, --daemon", "Run Studio detached in the background (stop with 'aerograph down')", false)
+    .option("--verbose", "Log Collector HTTP requests", false)
+    .action(async (opts: { port: number; orchPort: number; db: string; open: boolean; repl: boolean; daemon: boolean; verbose: boolean }) => {
       try {
         await runUpCommand({
           port: opts.port,
           orchPort: opts.orchPort,
           db: opts.db,
           open: opts.open,
-          repl: opts.repl
+          repl: opts.repl,
+          daemon: opts.daemon,
+          verbose: opts.verbose,
+          cliEntryPath: fileURLToPath(import.meta.url)
         });
       } catch (err: any) {
         console.error(`${icons.err} Failed to start AeroGraph Studio: ${err?.message || err}`);
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("down")
+    .alias("stop")
+    .description("Stop a background AeroGraph Studio daemon started with 'aerograph up -d'")
+    .action(async () => {
+      const res = await stopStudioDaemon();
+      if (!res.stopped) {
+        console.log(`${icons.bullet} ${ansi.dim}No background AeroGraph Studio daemon is currently running.${ansi.reset}`);
+        return;
+      }
+      console.log(
+        `${icons.ok} Stopped AeroGraph Studio daemon ${ansi.white}(PID ${res.state?.pid})${ansi.reset}.`
+      );
+    });
+
+  program
+    .command("open [traceId]")
+    .description("Open AeroGraph Web Studio in the browser (optionally jumping to a trace & view)")
+    .option("--port <port>", "Collector + Web UI port", (v) => parseInt(v, 10), 4317)
+    .option("--view <view>", "Target view (trace|graph|waterfall|topology|lineage)")
+    .action((traceId: string | undefined, opts: { port: number; view?: string }) => {
+      const url = buildStudioOpenUrl(opts.port, traceId, opts.view);
+      openBrowserUrl(url);
+      console.log(`${icons.ok} Opened ${ansi.white}${url}${ansi.reset}`);
+    });
+
+  program
+    .command("init")
+    .description("Interactive setup wizard creating .aerograph/aerograph.project.yaml & aerograph.replay.yaml")
+    .option("-y, --yes", "Accept detected defaults without prompting", false)
+    .option("--force", "Overwrite existing config files", false)
+    .action(async (opts: { yes: boolean; force: boolean }) => {
+      try {
+        await runInitCommand({ yes: opts.yes, force: opts.force });
+      } catch (err: any) {
+        console.error(`${icons.err} Init failed: ${err?.message || err}`);
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("demo")
+    .description("Emit a realistic multi-agent RAG + tool-call demo trace into the local Collector")
+    .option("--port <port>", "Collector port", (v) => parseInt(v, 10), 4317)
+    .option("--open", "Open the emitted demo trace in the browser", false)
+    .action(async (opts: { port: number; open: boolean }) => {
+      try {
+        const res = await emitDemoTrace(`http://127.0.0.1:${opts.port}`);
+        const url = buildStudioOpenUrl(opts.port, res.parentTraceId, "trace");
+        console.log(
+          `${icons.ok} Emitted demo trace ${ansi.amber}${res.parentTraceId}${ansi.reset} (${res.eventCount} events, project: ${res.projectId})`
+        );
+        console.log(`  ${icons.arrow} View: ${ansi.white}${url}${ansi.reset}`);
+        if (opts.open) openBrowserUrl(url);
+      } catch (err: any) {
+        console.error(
+          `${icons.err} Failed to emit demo trace (is 'aerograph up' running on port ${opts.port}?): ${err?.message || err}`
+        );
         process.exit(1);
       }
     });

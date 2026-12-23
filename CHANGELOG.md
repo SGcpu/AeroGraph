@@ -10,6 +10,12 @@ All notable changes to AeroGraph will be documented in this file.
 - **Open `aerorepl` from `aerograph up`**: Press **`r` + Enter** inside a running `aerograph up` terminal (or pass `aerograph up --repl`) to drop straight into `aerorepl` using the active Collector/Orchestrator ports; pressing `Ctrl+C` inside `aerorepl` returns cleanly to Studio without stopping background services.
 - **Carbon Monochrome + Signal Amber Terminal Theme**: Refreshed `packages/studio/src/ui.ts`, logo palette (zinc-100 feathers + signal amber edges + zinc-700 rings), boxes, status checks, and upgrade output to match the Web Studio and `aerorepl` CLI.
 - **Env-Var Port Forwarding**: `aerorepl` now honors `AEROGRAPH_COLLECTOR_URL` / `AEROGRAPH_ORCHESTRATOR_URL` when launched from Studio on custom `--port` / `--orch-port` values.
+- **Accurate Bundled `aerorepl` Version**: `bundle.mjs` emits `aerorepl/bundle-meta.json` so `aerograph repl --version` prints `<aeroreplVersion> (bundled in @aerograph/studio <studioVersion>)`.
+- **Interactive Hotkeys in `aerograph up`**: Added `r` (`aerorepl`), `o` (reopen UI), `s` (live summary), `l` (toggle verbose Collector request logs), `d` (emit demo trace), and `q` (quit).
+- **Deep-Link `aerograph open [traceId]`**: Opens Web Studio straight to a trace & view (`--view trace|graph|waterfall|topology|lineage`) via URL query params supported by `apps/web`.
+- **Zero-Friction Onboarding (`aerograph init` & `aerograph demo`)**: 3-question runtime-detecting setup wizard (`-y/--yes`, `--force`) creating `.aerograph/aerograph.project.yaml` and `aerograph.replay.yaml`, plus `aerograph demo` emitting a realistic RAG + tool-call trace (prompted automatically when 0 traces exist).
+- **Background Daemon Mode (`aerograph up -d` / `aerograph down`)**: Detached background execution with PID/log tracking in `~/.aerograph/` and friendly `EADDRINUSE` already-running detection.
+- **Python SDK Sync Notice in `aerograph upgrade`**: Detects active `.venv`/`PATH` `aerograph-sdk` version and warns if behind Studio.
 
 ### Changed
 - **Studio-Only Version Bump**: Bumped `@aerograph/studio` and `aerograph-studio` (plus `@aerograph/studio` dependency range and upgrade fallback) to `0.5.6`; all other packages remain at `0.5.5`.

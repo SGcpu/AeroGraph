@@ -15,6 +15,7 @@ export type UpgradeOptions = {
   fetchRegistryImpl?: (url: string) => Promise<string>;
   runNpmInstallImpl?: (args: string[]) => Promise<number>;
   ensureBinaryImpl?: (version: string) => Promise<string>;
+  detectPythonSdkVersionImpl?: () => string | null;
 };
 
 export function getInstalledStudioVersion(): string {
@@ -28,6 +29,68 @@ export function getInstalledStudioVersion(): string {
     // fallback
   }
   return "0.5.6";
+}
+
+/**
+ * Detects the installed `aerograph-sdk` version in the active virtualenv or PATH.
+ * Returns null silently if Python or `aerograph-sdk` is not installed.
+ */
+export function detectInstalledPythonSdkVersion(cwd: string = process.cwd()): string | null {
+  const candidates: string[] = [];
+  for (const dir of [
+    process.env.VIRTUAL_ENV,
+    process.env.CONDA_PREFIX,
+    path.join(cwd, ".venv"),
+    path.join(cwd, "venv")
+  ]) {
+    if (!dir) continue;
+    const py =
+      process.platform === "win32"
+        ? path.join(dir, "Scripts", "python.exe")
+        : path.join(dir, "bin", "python");
+    if (fs.existsSync(py)) candidates.push(py);
+  }
+  candidates.push(process.platform === "win32" ? "python" : "python3");
+
+  for (const py of candidates) {
+    try {
+      const res = child_process.spawnSync(
+        py,
+        ["-c", "import importlib.metadata as m; print(m.version('aerograph-sdk'))"],
+        { encoding: "utf-8", timeout: 2500, shell: false, stdio: ["ignore", "pipe", "ignore"] }
+      );
+      if (res.status === 0) {
+        const ver = (res.stdout || "").trim().replace(/^v/, "");
+        if (/^\d+\.\d+\.\d+/.test(ver)) return ver;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+function maybeReportPythonSdkSync(targetVersion: string, options: UpgradeOptions): void {
+  const detect =
+    options.detectPythonSdkVersionImpl ??
+    (options.fetchRegistryImpl ? null : detectInstalledPythonSdkVersion);
+  if (!detect) return;
+
+  const pyVer = detect();
+  if (!pyVer) return;
+
+  if (compareSemver(pyVer, targetVersion) < 0) {
+    console.log(
+      renderBox("Python SDK Notice", [
+        `${icons.dotWarn} Active ${ansi.white}aerograph-sdk${ansi.reset} is ${ansi.amber}v${pyVer}${ansi.reset} ${ansi.dim}(Studio target: v${targetVersion})${ansi.reset}`,
+        `${icons.bullet} Sync Python SDK: ${ansi.white}pip install -U aerograph-sdk==${targetVersion}${ansi.reset}`
+      ])
+    );
+  } else {
+    console.log(
+      `${icons.ok} ${ansi.dim}Python SDK aerograph-sdk v${pyVer} is in sync.${ansi.reset}`
+    );
+  }
 }
 
 /**
@@ -143,6 +206,7 @@ export async function runUpgradeCommand(options: UpgradeOptions = {}): Promise<{
         `${icons.dotOn} Registry:  ${ansi.green}v${latest}${ansi.reset} (${tag})`
       ])
     );
+    maybeReportPythonSdkSync(latest, options);
     return { current, latest, upToDate: true, upgraded: false };
   }
 
@@ -157,6 +221,7 @@ export async function runUpgradeCommand(options: UpgradeOptions = {}): Promise<{
     console.log(
       `\n${icons.arrow} Run ${ansi.white}aerograph-studio upgrade${ansi.reset} to install v${latest}.\n`
     );
+    maybeReportPythonSdkSync(latest, options);
     return { current, latest, upToDate: false, upgraded: false };
   }
 
@@ -218,6 +283,7 @@ export async function runUpgradeCommand(options: UpgradeOptions = {}): Promise<{
       `${icons.bullet} Launch with: ${ansi.white}aerograph-studio up${ansi.reset}`
     ])
   );
+  maybeReportPythonSdkSync(latest, options);
 
   return { current, latest, upToDate: false, upgraded: true };
 }
