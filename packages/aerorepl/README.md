@@ -4,16 +4,26 @@
 
 ---
 
+## Screenshots (v0.5.5)
+
+### Landing Screen
+<img width="720" alt="aerorepl CLI — Landing Screen" src="https://github.com/user-attachments/assets/6b10a2e2-e55b-4ab1-a10a-427994509230" />
+
+### Interactive REPL Session
+<img width="100%" alt="aerorepl CLI — Interactive REPL Session" src="https://github.com/user-attachments/assets/9a196e72-dda2-4307-a0fa-c8825ee0da33" />
+
+---
+
 ## Installation
 
-You can run `aerorepl` via `npx` or install it globally:
+You can run `aerorepl` via `npx` or install it globally from the `@aerograph/*` scope:
 
 ```bash
 # Run without installing:
-npx aerorepl --help
+npx @aerograph/aerorepl --help
 
 # Or install globally:
-npm install -g aerorepl
+npm install -g @aerograph/aerorepl
 ```
 
 Or run directly from the repository monorepo:
@@ -107,9 +117,73 @@ Re-run an agent execution deterministically using an existing cassette. Network 
 
 ```bash
 npx aerorepl replay <runId>
+
+# Skip recorded HTTP 429/502/503/529 errors and fast-forward sleep backoffs to 0ms:
+npx aerorepl replay <runId> --skip-transient-errors --fast-forward-sleeps
 ```
 
-### 4. `session`
+### 4. `fork`
+Fork a recorded run from any span with optional prompt override, host-agnostic model swapping, and dialect-aware inference parameter tuning.
+
+```bash
+npx aerorepl fork <runId> <spanId> \
+  --model gemini-2.5-flash \
+  --temp 0.2 \
+  --top-p 0.9 \
+  --max-tokens 256 \
+  --reasoning-effort low \
+  --scope node_only \
+  --skip-transient-errors \
+  --fast-forward-sleeps \
+  --watch
+```
+
+Supported flags: `--prompt`, `--model`, `--temp`, `--top-p`, `--max-tokens`, `--reasoning-effort`, `--thinking-budget`, `--verbosity`, `--scope <node_only|node_and_downstream>`, `--skip-transient-errors`, `--fast-forward-sleeps`, `-w/--watch`, `--json`.
+
+### 5. `traces`
+List and filter recorded traces with aligned summary columns (status dot, mode, event count, duration, tokens, `$` saved, and clock time).
+
+```bash
+npx aerorepl traces
+npx aerorepl traces --errors
+npx aerorepl traces --loops
+npx aerorepl traces --forks
+npx aerorepl traces --search <query> --limit 25
+```
+
+### 6. `stats` (alias: `analyze`)
+Print trace-level analytics including a Unicode stacked Token Distribution bar, Prompt Cache Hit %, Reasoning Tokens, estimated USD cost, proxy routing summary, silent failure callouts, and Model Breakdown table.
+
+```bash
+npx aerorepl stats <traceId>
+npx aerorepl stats <traceId> --json
+```
+
+### 7. `config-span` (alias: `span-config`)
+Inspect a recorded span's detected LLM dialect (`openai_chat`, `openai_responses`, `anthropic_messages`, `gemini_generate`), model, baseline inference parameters, mirrored `maxTokens` field, and capability guards (e.g. Anthropic `>= 2026-10-21`).
+
+```bash
+npx aerorepl config-span <traceId> <spanId>
+```
+
+### 8. `diff`
+Compare two traces (e.g. parent vs. forked run) showing divergence point, `statsDelta`, `loopDelta`, and `configDiff`. Optionally print copy-pasteable winning SDK config kwargs.
+
+```bash
+npx aerorepl diff <traceA> <traceB>
+npx aerorepl diff <traceA> <traceB> --sdk python
+npx aerorepl diff <traceA> <traceB> --sdk ts
+```
+
+### 9. `delete`
+Delete a trace from the collector store.
+
+```bash
+npx aerorepl delete <traceId>
+npx aerorepl delete <traceId> --yes
+```
+
+### 10. `session`
 Launch an interactive stepping session for an active or recorded run. Step through spans, inspect payload states, register live mocks/overrides, rewind, or fork execution.
 
 ```bash
@@ -121,11 +195,16 @@ Once inside the REPL prompt (`aerorepl> `):
 
 | Command | Description | Example |
 |---|---|---|
+| `/help` | Show grouped interactive commands | `/help` |
+| `/spans` | List spans with duration, tokens & `OVR`/`CACHE`/`LIVE`/`RETRY`/`DRIFT`/`ERR` badges | `/spans` |
 | `/step` | Advance execution by 1 span | `/step` |
 | `/inspect <spanId>` | Print full JSON payload of a span (reflects active overrides) | `/inspect s_AaBx...` |
+| `/config <spanId>` | Inspect detected dialect & baseline inference params | `/config s_AaBx...` |
+| `/stats` | Show token distribution bar, cache hit %, cost & timing | `/stats` |
+| `/failures` | List silent failures, orphan tool calls & loop warnings | `/failures` |
 | `/override <spanId> [input]` | Override the prompt text or payload for a span during replay | See options below |
 | `/rewind [n]` | Rewind the stepping pointer by `n` spans (default: 1) | `/rewind 1` |
-| `/fork <spanId>` | Fork execution from this span: slices cassette and resumes live execution | `/fork s_AaBx...` |
+| `/fork <spanId> [flags] [prompt]` | Fork from span with optional `--model`, `--temp`, `--max-tokens`, `--scope`, `--skip-transient-errors`, `--fast-forward-sleeps` | `/fork s_AaBx... --temp 0.3` |
 | `/quit` | Exit the interactive session | `/quit` |
 
 #### Flexible `/override` Formats:

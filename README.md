@@ -85,15 +85,37 @@
 
 ---
 
+## Screenshots (v0.5.5)
+
+### Web Studio — Trace Graph (Carbon Monochrome + Signal Amber)
+<img width="100%" alt="AeroGraph Web Studio — Trace Graph" src="https://github.com/user-attachments/assets/2a2d0367-0fd4-4072-bf75-403b1839723b" />
+
+### Web Studio — Waterfall Timeline & Analytics
+<img width="100%" alt="AeroGraph Web Studio — Waterfall Timeline & Analytics" src="https://github.com/user-attachments/assets/a1aab610-acef-4554-b2ea-31d47fd1d51b" />
+
+### Web Studio — Workflow Topology & Project Lineage
+<img width="100%" alt="AeroGraph Web Studio — Workflow Topology" src="https://github.com/user-attachments/assets/fb518037-1cbe-4fb2-abf3-66eb0a4b2492" />
+
+<img width="100%" alt="AeroGraph Web Studio — Project Lineage" src="https://github.com/user-attachments/assets/2f4b0824-8c18-477d-a5a0-fa8e7624ee24" />
+
+### Web Studio — Record vs. Fork Comparison
+<img width="100%" alt="AeroGraph Web Studio — Record vs. Fork Comparison" src="https://github.com/user-attachments/assets/75c3c099-5948-46df-999a-fb08141840e5" />
+
+### `aerorepl` CLI — Landing Screen
+<img width="720" alt="aerorepl CLI — Landing Screen" src="https://github.com/user-attachments/assets/6b10a2e2-e55b-4ab1-a10a-427994509230" />
+
+### `aerorepl` CLI — Interactive REPL Session
+<img width="100%" alt="aerorepl CLI — Interactive REPL Session" src="https://github.com/user-attachments/assets/9a196e72-dda2-4307-a0fa-c8825ee0da33" />
+
 ## What it does
 
 ### Core Capabilities
 
 - **Normalized Agent Tracing**: Captures **prompts**, **responses**, **tool calls**, **tool results**, **retrievers**, **handoffs**, **checkpoints**, and **errors** as 10 canonical event types across a replay-safe, append-only SQLite store.
-- **Interactive Trace Graph & Playback**: Visualizes execution flow as a dynamic ReactFlow graph with dual-edge layout (dashed hierarchy tree vs solid state machine transitions), step-by-step playback, payload inspection, and failure highlighting.
-- **Trace Branching & Lineage Navigation**: "Fork" alternate timelines from any span (`derivedFrom`), navigate full lineage breadcrumbs, and perform Myers diff comparisons with instant delta metric cards for tokens, latency, and loop resolution.
-- **Deterministic Zero-Cost Replay & Fork-and-Resume**: Intercepts model and tool network traffic into deterministic, content-addressed cassettes (`.aerograph/cassettes/`). Replay past agent executions with zero token cost (<5ms per step), or one-click "Fork and Resume" directly from any span in the Web UI or via the interactive `aerorepl` CLI.
-- **Dual-Accounting Token Analytics**: Distinguishes **Live Billed Tokens** ($ spend) from **Cached / Replayed Tokens** ($0.00 saved). Tracks scenario savings percentages across Record, Strict Replay, and Fork & Resume runs with per-model source attribution (`🟢 Cached`, `⚡ Live`, `Mixed`) and wire-level proxy routing summaries.
+- **Interactive Trace Graph, Waterfall & Lineage Views**: Visualizes execution flow in a **Carbon Monochrome + Signal Amber** ReactFlow studio with four views: **Trace Graph** (dual-edge hierarchy + state machine transitions), **Waterfall** (horizontal Gantt timeline), **Workflow Topology** (collapsed state graph & storyboard), and **Project Lineage** (Dagre fork/replay DAG).
+- **Trace Branching, Model Swapping & Lineage Navigation**: "Fork" alternate timelines from any span (`derivedFrom`) with host-agnostic model swapping and dialect-aware parameter tuning (`openai_chat`, `openai_responses`, `anthropic_messages`, `gemini_generate`), `node_only` vs. `node_and_downstream` scopes, Myers diff comparisons, **Config Diff Strip**, and 1-click **Copy SDK Config** (`Python` / `TypeScript`).
+- **Deterministic Zero-Cost Replay & Fork-and-Resume**: Intercepts model and tool network traffic into deterministic, content-addressed cassettes (`.aerograph/cassettes/`). Hardened with causal prefix pruning, sticky live latch, monotonic `runSeq` logical clock, retry-aware `transientRetry` tagging (`429`/`502`/`503`/`529`), optional `--skip-transient-errors`, and opt-in `fast_forward_sleeps: true` (replay-only).
+- **Dual-Accounting Token Analytics & Silent Failures**: Distinguishes **Live Billed Tokens** ($ spend) from **Cached / Replayed Tokens** ($0.00 saved), surfaces **Prompt Cache Hit %**, **Reasoning Tokens**, local **Estimated USD Cost**, stacked Token & Time-Spent distribution bars, and clickable **Silent Failure Callouts** (truncated output, empty retrieval, orphaned `tool_call_id`s, tool-schema drift, and loops).
 - **LangGraph & Cyclic State Observability**: Automatic LangGraph node boundary detection, state loop tripwires with purple halo highlights, side-by-side Input/Output (`state_before` vs `state_update`) state views, human-in-the-loop interrupt handling, and deterministic state hashing (`stateHash`).
 - **Streaming Telemetry & RAG Inspection**: Live Time-to-First-Token (TTFT), tokens/sec metrics, and first-class retrieval query & document inspection.
 - **Multi-Language Support (TypeScript & Python)**: Native SDKs (`@aerograph/sdk` and `aerograph-sdk`) and LangChain adapters (`@aerograph/adapter-langchain` and `aerograph-langchain`) with zero contract drift and verified cross-language parity.
@@ -259,25 +281,44 @@ npx aerorepl config get
 # Set and store your agent command (.aerograph/aerograph.project.yaml):
 npx aerorepl config set python agent.py
 
-# Paste or import configuration (auto-detects project command vs tool policy):
-npx aerorepl config paste aerograph.replay.yaml
-# Or interactively paste and finish with 'END':
-npx aerorepl config paste
-
 # Record an agent run into a deterministic cassette:
 npx aerorepl record python agent.py
 
-# Replay an existing run from cassette cache (zero token cost):
-npx aerorepl replay <runId>
+# Browse & filter traces (summary columns: status, mode, events, duration, tokens, $ saved):
+npx aerorepl traces --errors
+npx aerorepl traces --loops
+npx aerorepl traces --forks
 
-# Interactive step inspection and live prompt override:
+# Inspect token distribution, cache hit %, reasoning tokens, est. USD cost & silent failures:
+npx aerorepl stats <traceId>
+
+# Inspect a recorded span's detected LLM dialect & baseline inference params:
+npx aerorepl config-span <traceId> <spanId>
+
+# Replay an existing run from cassette cache (with optional retry/sleep flags):
+npx aerorepl replay <runId> --skip-transient-errors --fast-forward-sleeps
+
+# Fork with model swapping / inference parameter overrides:
+npx aerorepl fork <runId> <spanId> --model gemini-2.5-flash --temp 0.2 --max-tokens 256 --scope node_only -w
+
+# Compare parent vs. forked trace & print winning SDK config kwargs:
+npx aerorepl diff <parentTraceId> <childTraceId> --sdk python
+
+# Delete a trace:
+npx aerorepl delete <traceId> --yes
+
+# Interactive step inspection and live prompt/model override:
 npx aerorepl session <runId>
 # Inside the session:
+# /spans                      List spans with duration, tokens & CACHE/LIVE/OVR/RETRY/DRIFT/ERR badges
 # /step                       Advance one step
 # /inspect <spanId>           Inspect full payload of a span (reflects active overrides)
+# /config <spanId>            Inspect detected dialect & baseline inference params
+# /stats                      Show token distribution, cache hit %, cost & timing
+# /failures                   List silent failures, orphan tool calls & loop warnings
 # /override <spanId> <input>  Override prompt (accepts multi-line JSON, @file.json, or raw text)
 # /rewind 1                   Rewind to previous step
-# /fork <spanId>              Fork alternate execution from span
+# /fork <spanId> [flags]      Fork alternate execution (--model --temp --max-tokens --scope ...)
 # /quit                       Exit session
 ```
 
