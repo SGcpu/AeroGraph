@@ -1,6 +1,6 @@
 {
   "name": "@aerograph/sdk",
-  "version": "0.5.0",
+  "version": "0.5.3",
   "private": false,
   "description": "Reference SDK for emitting AeroGraph trace events from AI applications.",
   "type": "module",
