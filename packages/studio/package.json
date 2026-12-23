@@ -1,8 +1,8 @@
 {
   "name": "@aerograph/studio",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "private": false,
-  "description": "One-shot launcher for AeroGraph Collector, Orchestrator, and Web UI.",
+  "description": "One-shot launcher for AeroGraph Collector, Orchestrator, Web UI, and aerorepl CLI.",
   "type": "module",
   "bin": {
     "aerograph-studio": "./dist/cli.js",
@@ -23,7 +23,8 @@
   "files": [
     "dist",
     "collector",
-    "web-dist"
+    "web-dist",
+    "aerorepl"
   ],
   "license": "Apache-2.0",
   "repository": {

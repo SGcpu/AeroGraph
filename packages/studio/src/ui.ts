@@ -9,21 +9,21 @@ export const ansi = {
   reset: wrap("\x1b[0m"),
   bold: wrap("\x1b[1m"),
   dim: wrap("\x1b[90m"),
-  cyan: wrap("\x1b[36m"),
-  brightCyan: wrap("\x1b[1;36m"),
+  white: wrap("\x1b[97m"),
+  silver: wrap("\x1b[37m"),
+  amber: wrap("\x1b[33m"),
+  brightAmber: wrap("\x1b[1;33m"),
   green: wrap("\x1b[32m"),
-  yellow: wrap("\x1b[33m"),
-  red: wrap("\x1b[31m"),
-  blue: wrap("\x1b[34m")
+  red: wrap("\x1b[31m")
 };
 
 export const icons = {
   dotOn: `${ansi.green}●${ansi.reset}`,
   dotOff: `${ansi.dim}○${ansi.reset}`,
-  dotWarn: `${ansi.yellow}◆${ansi.reset}`,
+  dotWarn: `${ansi.amber}◆${ansi.reset}`,
   ok: `${ansi.green}✓${ansi.reset}`,
   err: `${ansi.red}✗${ansi.reset}`,
-  arrow: `${ansi.brightCyan}▸${ansi.reset}`,
+  arrow: `${ansi.amber}▸${ansi.reset}`,
   bullet: `${ansi.dim}•${ansi.reset}`
 };
 
@@ -42,7 +42,7 @@ export function renderBox(title: string, lines: string[], minWidth = 66): string
   const titleText = title ? ` ${title} ` : "";
   const titlePad = Math.max(0, innerWidth - stripAnsi(titleText).length - 1);
 
-  const top = `${ansi.dim}╭─${ansi.reset}${ansi.bold}${ansi.brightCyan}${titleText}${ansi.reset}${ansi.dim}${"─".repeat(titlePad)}╮${ansi.reset}`;
+  const top = `${ansi.dim}╭─${ansi.reset}${ansi.bold}${ansi.white}${titleText}${ansi.reset}${ansi.dim}${"─".repeat(titlePad)}╮${ansi.reset}`;
   const bottom = `${ansi.dim}╰${"─".repeat(innerWidth)}╯${ansi.reset}`;
   const body = lines.map((line) => {
     const visible = stripAnsi(line).length;
@@ -56,11 +56,11 @@ export function renderBox(title: string, lines: string[], minWidth = 66): string
 type RGB = readonly [number, number, number];
 type PixelKey = "F" | "B" | "N";
 
-// Colors sampled from the logo PNG. "ansi256" is the nearest-looking fallback.
+// Carbon Monochrome + Signal Amber palette matching the Web Studio and aerorepl CLI.
 const LOGO_PALETTE: Record<PixelKey, { rgb: RGB; ansi256: number }> = {
-  F: { rgb: [217, 221, 226], ansi256: 253 }, // feathers
-  B: { rgb: [78, 123, 153], ansi256: 67 },   // edges + node cores
-  N: { rgb: [30, 47, 69], ansi256: 236 }     // node rings
+  F: { rgb: [244, 244, 245], ansi256: 255 }, // feathers (zinc-100)
+  B: { rgb: [245, 158, 11], ansi256: 214 },  // edges + node cores (signal amber)
+  N: { rgb: [63, 63, 70], ansi256: 239 }     // node rings (zinc-700)
 };
 
 const GAP = 3;
@@ -331,8 +331,8 @@ export interface BannerOptions {
  */
 export function renderStudioBanner(version: string, options: BannerOptions = {}): string {
   const title = "AeroGraph Studio";
-  const tagline = "Local-first Flight Recorder & Deterministic Replay UI";
-  const services = "Collector · Orchestrator · Replay Proxy · Web UI";
+  const tagline = "Local-first Flight Recorder & Deterministic Replay Studio";
+  const services = "Collector · Orchestrator · Replay Proxy · Web UI · aerorepl";
 
   if (!useColor) {
     return ["", `  ${title} v${version}`, `  ${tagline}`, `  ${services}`, ""].join("\n");
@@ -344,11 +344,11 @@ export function renderStudioBanner(version: string, options: BannerOptions = {})
   // Text wrapped to a given width, so the terminal never has to break it.
   const textBlock = (limit: number): string[] => {
     const heading = title.length + version.length + 2 <= limit
-      ? [`${ansi.bold}${title}${ansi.reset} ${ansi.dim}v${version}${ansi.reset}`]
-      : [`${ansi.bold}${title}${ansi.reset}`, `${ansi.dim}v${version}${ansi.reset}`];
+      ? [`${ansi.bold}${ansi.white}${title}${ansi.reset} ${ansi.amber}v${version}${ansi.reset}`]
+      : [`${ansi.bold}${ansi.white}${title}${ansi.reset}`, `${ansi.amber}v${version}${ansi.reset}`];
     return [
       ...heading,
-      ...wrapText(tagline, limit).map((t) => `${ansi.cyan}${t}${ansi.reset}`),
+      ...wrapText(tagline, limit).map((t) => `${ansi.silver}${t}${ansi.reset}`),
       ...wrapText(services, limit).map((t) => `${ansi.dim}${t}${ansi.reset}`)
     ];
   };
